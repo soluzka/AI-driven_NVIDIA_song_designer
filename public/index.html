@@ -7871,8 +7871,12 @@
                     player.addEventListener('loadeddata', () => {
                         if (poster) poster.style.display = 'none';
                     });
-                    player.addEventListener('error', () => {
+                    player.addEventListener('error', async () => {
                         openPlayer(url, title, desc, thumbnail);
+                        if (await refusedByDeviceGate(stream.direct[0])) {
+                            showToast('error', 'This device is not authorised', NOT_PAIRED, { autoClose: 15000 });
+                            return;
+                        }
                         showToast('error', 'The video would not play here', 'It is on the source site - use "Open" on the card.');
                     });
                     video.insertBefore(player, back);
@@ -7935,14 +7939,17 @@
                     const candidates = [stream.src];
                     if (window.remoteSongApi) candidates.push(window.remoteSongApi + '/pc' + path);
                     let response = null;
+                    let refused = false;
                     for (const candidate of candidates) {
                         try {
                             const attempt = await fetch(candidate, { signal: playerFetch.signal });
                             if (attempt.ok) { response = attempt; break; }
+                            if (attempt.status === 401) refused = true;
                         } catch (err) {
                             if (playerFetch.signal.aborted) throw err;
                         }
                     }
+                    if (!response && refused) throw Object.assign(new Error('device gate'), { unauthorised: true });
                     if (!response) throw new Error('no address answered');
                     const blob = await response.blob();
                     // A player that was replaced while this was downloading is not
@@ -7956,6 +7963,10 @@
                     clearInterval(clock);
                     if (generation !== playerGeneration) return;
                     openPlayer(url, title, desc, thumbnail);
+                    if (err && err.unauthorised) {
+                        showToast('error', 'This device is not authorised', NOT_PAIRED, { autoClose: 15000 });
+                        return;
+                    }
                     showToast('error', 'The video would not play here',
                         'It is on the source site - use "Open" on the card.');
                     return;
@@ -8194,6 +8205,23 @@
             if (downloadOrigin) return withDevice(downloadOrigin + path);
             return withDevice(apiUrl(path));
         }
+
+        // A video element reports only "error" - it never shows the status code, so a
+        // refused /pc route and a dead tunnel looked identical. Ask the same address
+        // for one byte and read the code, so the message can name the real cause.
+        async function refusedByDeviceGate(url) {
+            try {
+                const answer = await fetch(url, { headers: { Range: 'bytes=0-0' } });
+                const status = answer.status;
+                try { if (answer.body && answer.body.cancel) await answer.body.cancel(); } catch (err) {}
+                return status === 401;
+            } catch (err) {
+                return false;
+            }
+        }
+
+        const NOT_PAIRED = 'Press Pair device in the top bar, copy the key from the PC, '
+            + 'and paste it here.';
 
         // --- Download ---
         function downloadVideo(url, title, cardId, btn, event) {

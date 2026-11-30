@@ -1331,8 +1331,8 @@ def pc_proxy(rest):
         return ('', 204)
     if not _device_allowed():
         return jsonify({
-            'error': 'This device is not authorised for the PC routes. Press Pair this '
-                     'device on the site, paste the key, and try again.',
+            'error': 'This device is not authorised for the PC routes. Press Pair device '
+                     'in the top bar of the site, paste the key, and try again.',
             'need': 'device key',
         }), 401
 
@@ -1443,8 +1443,8 @@ def api_top_proxy():
         return ('', 204)
     if not _device_allowed():
         return jsonify({
-            'error': 'This device is not authorised: press Pair this device on the site '
-                     'and paste the key.',
+            'error': 'This device is not authorised: press Pair device in the top bar '
+                     'of the site and paste the key.',
             'need': 'device key',
         }), 401
 

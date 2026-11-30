@@ -1193,7 +1193,7 @@
                 <!-- The Kaggle route's own kernel, for anyone who would rather watch or run
                      the T4 session by hand than have the site start one for them. -->
                 <a class="fit-act install-act" href="https://www.kaggle.com/code/bob21savage/song-gpu-pool" target="_blank" rel="noopener">Open the Kaggle kernel</a>
-                <button class="library-song-btn install-btn" id="startGpuBtnPanel" onclick="startPoolGpu()" hidden
+                <button class="library-song-btn install-btn" id="startGpuBtnPanel" onclick="startPoolGpu()"
                         title="Starts a free Kaggle GPU that runs the song model, opens a tunnel and joins the pool">
                     Start Kaggle
                 </button>
@@ -5554,10 +5554,10 @@
                 text.textContent = count
                     ? (count === 1 ? 'Pool · 1 GPU' : 'Pool · ' + count + ' GPUs') + ' · auto'
                     : 'Pool · 0 GPUs · ' + (booting ? 'starting ' + booting + 'm' : 'idle');
-                // Hidden while a machine is connected, shown when none is: it is the
-                // control for an empty pool, not another piece of header furniture.
-                const startBtn = document.getElementById('startGpuBtnPanel');
-                if (startBtn) startBtn.hidden = count > 0;
+                // Start Kaggle stays where it is, pool empty or not: it lives in the
+                // Get the AI panel, which is where someone goes to add a card, and
+                // hiding it whenever any machine was online meant the option could
+                // not be found at all while one was.
                 if (chip) {
                     // Green means the pool has a machine in it and is drawn green by the
                     // stylesheet; an empty pool is red, because nothing can render a song

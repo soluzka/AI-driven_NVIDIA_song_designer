@@ -1,0 +1,61 @@
+FluidR3_GM instrument samples
+=============================
+
+The MP3 files in this folder are renditions of instruments from FluidR3_GM,
+the General MIDI SoundFont by Frank Wen. They are the pre-rendered MP3 files
+published in the midi-js-soundfonts distribution of FluidR3_GM (MP3
+conversion by Benjamin Gleitzman, distributed by Paul Rosen for abcjs); the
+copies here are byte-identical to that set.
+
+Two grants cover these files, and both are satisfied by this notice:
+
+  * The SoundFont itself is released by its author under the MIT licence
+    reproduced below.
+  * The pre-rendered MP3 set states the Creative Commons Attribution 3.0
+    United States licence (https://creativecommons.org/licenses/by/3.0/us/)
+    for its sample files, which requires attribution to Frank Wen and the
+    contributors named below.
+
+Both grants permit commercial use, including of audio rendered from these
+samples, provided the attribution above and the notices below travel with it.
+
+Copyright (c) 2000-2002, 2008 Frank Wen <getfrank@gmail.com>
+
+I hereby release Fluid under the MIT license, as described below.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Contributors, from the upstream FluidR3 README
+----------------------------------------------
+Fluid was constructed in part from samples found in the public domain that
+Frank Wen edited, cleaned, remixed and programmed, and largely from his own
+recordings, in conjunction with:
+
+  Suren M. Seron, Scott Hanan, Steve Aupperle, Chris Gillman, Alex Taubr,
+  Chris Prola, Andrew Klenk, Winfried Hubbe, Dylan, Tim, Gort, Uros Katic,
+  Ethan Winer (ethanwiner.com)
+
+The upstream README asks that these acknowledgements and copyright notices be
+included in any derivative work.
+
+Sources
+-------
+  https://github.com/gleitz/midi-js-soundfonts       the pre-rendered MP3 set
+  https://member.keymusician.com/Member/FluidR3_GM/README.html
+                                                     the author's README

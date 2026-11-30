@@ -999,6 +999,19 @@
             background: #ffcf6b; flex: none;
             box-shadow: 0 0 0 3px rgba(255, 207, 107, 0.18);
         }
+        /* The fallback band plays FluidR3_GM samples, whose licence needs the notice
+           shipped beside them (samples/LICENSE-FluidR3_GM.txt) and a credit where a
+           listener can actually see it. */
+        .credits {
+            padding: 18px 20px 28px;
+            text-align: center;
+            font-size: 10.5px;
+            line-height: 1.6;
+            color: var(--text);
+            opacity: 0.6;
+        }
+        .credits a { color: #6fd2c3; text-decoration: none; }
+        .credits a:hover { text-decoration: underline; }
     </style>
 </head>
 <body>
@@ -1278,6 +1291,15 @@
 
     <!-- Toasts -->
     <div class="toast-container" id="toastContainer"></div>
+
+    <!-- The fallback band is built from the FluidR3_GM samples in samples/; the MIT
+         and CC BY 3.0 notices must travel with them, so they ship beside the samples
+         and the credit sits here, where a listener rather than a lawyer finds it. -->
+    <footer class="credits">
+        The fallback band plays <strong>FluidR3_GM</strong> instrument samples by Frank Wen
+        (MIT licence; MP3 renders by Benjamin Gleitzman, CC BY 3.0) —
+        <a href="samples/LICENSE-FluidR3_GM.txt" target="_blank" rel="noopener noreferrer">licence and credits</a>
+    </footer>
 
     <script src="config.js"></script>
     <!-- Vendored (Socket.IO 4.7.5) instead of a CDN link: the page then has no

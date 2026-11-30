@@ -108,7 +108,7 @@ app = Flask(__name__)
 CORS(app, resources={r"/*": {
     "origins": "*",
     "methods": ["GET", "POST", "OPTIONS"],
-    "allow_headers": ["Content-Type"],
+    "allow_headers": ["Content-Type", "x-device-key"],
     "expose_headers": ["Content-Disposition"],
     "max_age": 86400,
 }})
@@ -1255,6 +1255,63 @@ def _run_job(token, prompt, lyrics, seconds, steps, seed, span=(0.08, 0.95),
              elapsed=round(time.time() - started, 1))
 
 
+DEVICE_KEY_FILE = os.path.join(ROOT, 'build', 'device_key')
+
+
+def _device_key():
+    """The shared secret a device sends to use this PC through the tunnel.
+
+    Taken from DEVICE_KEY, else build/device_key, created on first use so a fresh
+    machine pairs without a setup step. The file is gitignored and the key never
+    goes to the site: the page on this machine reads it over loopback, and any
+    other device is paired once by pasting it.
+    """
+    from_env = (os.environ.get('DEVICE_KEY') or '').strip()
+    if from_env:
+        return from_env
+    try:
+        with open(DEVICE_KEY_FILE, encoding='utf-8') as handle:
+            key = handle.read().strip()
+        if key:
+            return key
+    except OSError:
+        pass
+    key = secrets.token_hex(16)
+    try:
+        os.makedirs(os.path.dirname(DEVICE_KEY_FILE), exist_ok=True)
+        with open(DEVICE_KEY_FILE, 'w', encoding='utf-8') as handle:
+            handle.write(key)
+        print('made a device key: build/device_key (pair a phone with it)', flush=True)
+    except OSError as exc:
+        print('could not store the device key: %r' % exc, flush=True)
+    return key
+
+
+def _device_allowed():
+    """True when the request carries this machine's device key.
+
+    The key arrives as ?k= because a video element cannot send a header, which is
+    what the player needs; x-device-key is accepted too so a scripted call need
+    not put it in a URL.
+    """
+    supplied = (request.args.get('k') or request.headers.get('x-device-key') or '').strip()
+    return bool(supplied) and secrets.compare_digest(supplied, _device_key())
+
+
+@app.route('/api/device/key')
+def api_device_key():
+    """The device key, to this machine only.
+
+    A remote caller that could read it would undo the check, so a request that did
+    not arrive over loopback is refused. The page on the PC reads it here and keeps
+    it; another device is paired by pasting it.
+    """
+    remote = (request.remote_addr or '').replace('::ffff:', '')
+    if remote not in ('127.0.0.1', '::1'):
+        return jsonify({'error': 'the device key is only handed to this machine'}), 403
+    return jsonify({'key': _device_key()})
+
+
 @app.route('/pc/<path:rest>', methods=['GET', 'POST', 'HEAD', 'OPTIONS'])
 def pc_proxy(rest):
     """The PC's downloader, carried on the one address the internet reaches.
@@ -1269,12 +1326,22 @@ def pc_proxy(rest):
     """
     if request.method == 'OPTIONS':
         return ('', 204)
+    if not _device_allowed():
+        return jsonify({
+            'error': 'This device is not authorised for the PC routes. Press Pair this '
+                     'device on the site, paste the key, and try again.',
+            'need': 'device key',
+        }), 401
 
     import urllib.error
+    import urllib.parse
     import urllib.request
 
     target = _downloader_base() + '/' + rest
-    query = request.query_string.decode('latin-1')
+    # The device key is this door's, not the downloader's, so it is dropped rather
+    # than forwarded: the other service keeps no copy of it.
+    pairs = [(name, value) for name, value in request.args.items(multi=True) if name != 'k']
+    query = urllib.parse.urlencode(pairs)
     if query:
         target += '?' + query
 
@@ -1371,6 +1438,12 @@ def api_top_proxy():
     """
     if request.method == 'OPTIONS':
         return ('', 204)
+    if not _device_allowed():
+        return jsonify({
+            'error': 'This device is not authorised: press Pair this device on the site '
+                     'and paste the key.',
+            'need': 'device key',
+        }), 401
 
     import urllib.error
     import urllib.request

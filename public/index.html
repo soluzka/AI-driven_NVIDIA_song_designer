@@ -2189,7 +2189,7 @@
                 let doc = null;
                 for (const base of bases) {
                     try {
-                        const response = await fetchBounded(base + '/api/top', {
+                        const response = await fetchBounded(withDevice(base + '/api/top'), {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(wanted),
@@ -6778,6 +6778,16 @@
                 };
                 actions.appendChild(wake);
                 actions.appendChild(connect);
+                // The tunnel's PC routes (playback and downloads) want this device's
+                // key. On the PC the button shows it; on a phone it asks for it once.
+                const pair = document.createElement('button');
+                pair.textContent = 'Pair this device';
+                pair.title = 'Only authorised devices can use this PC through the tunnel';
+                pair.onclick = (clickEvent) => {
+                    clickEvent.stopPropagation();
+                    pairDevice();
+                };
+                actions.appendChild(pair);
 
                 // The words come first and are labelled, because they are the part
                 // someone wants to read while the song plays.
@@ -7992,7 +8002,7 @@
                 // card tried was 101 MB - which is why it sat on "preparing" forever.
                 const direct = [];
                 if (location.protocol === 'http:') direct.push('http://127.0.0.1:8080' + route);
-                if (window.remoteSongApi) direct.push(window.remoteSongApi + '/pc' + route);
+                if (window.remoteSongApi) direct.push(withDevice(window.remoteSongApi + '/pc' + route));
                 playStream({ src: 'http://127.0.0.1:8080' + route, direct: direct });
             };
             const playButton = video.querySelector('.player-poster-play');
@@ -8139,9 +8149,52 @@
             return list;
         }
 
+        // --- Authorised devices ---
+        // The tunnel carries the downloader under /pc, so whoever held the address
+        // could pull video through this machine. The song service now asks for a key
+        // on those routes: this PC reads it over loopback, and another device is
+        // paired once and keeps it here. It lives under the site's own origin, so a
+        // tunnel that changes address does not unpair the phone.
+        function deviceKey() {
+            try { return localStorage.getItem('deviceKey') || ''; } catch (err) { return ''; }
+        }
+
+        function withDevice(url) {
+            const key = deviceKey();
+            if (!key) return url;
+            return url + (url.indexOf('?') === -1 ? '?' : '&') + 'k=' + encodeURIComponent(key);
+        }
+
+        async function pairDevice() {
+            let key = deviceKey();
+            if (!key) {
+                // Only this machine may read the key, so on a phone this is refused
+                // and the person is asked for it instead.
+                try {
+                    const answer = await fetch('http://127.0.0.1:8090/api/device/key', { cache: 'no-store' });
+                    if (answer.ok) {
+                        const data = await answer.json();
+                        if (data && data.key) key = data.key;
+                    }
+                } catch (err) {}
+            }
+            if (key) {
+                try { localStorage.setItem('deviceKey', key); } catch (err) {}
+                window.prompt('This device is authorised. Copy this key to pair another one:', key);
+                return;
+            }
+            const typed = window.prompt('Paste the device key shown on the PC.\n\n'
+                + 'On the PC: open the site there, press “Pair this device”, and copy the key.');
+            if (!typed || !typed.trim()) return;
+            try { localStorage.setItem('deviceKey', typed.trim()); } catch (err) {}
+            if (window.showToast) {
+                showToast('success', 'Device authorised', 'Playback and downloads now work on this device.');
+            }
+        }
+
         function downloadUrl(path) {
-            if (downloadOrigin) return downloadOrigin + path;
-            return apiUrl(path);
+            if (downloadOrigin) return withDevice(downloadOrigin + path);
+            return withDevice(apiUrl(path));
         }
 
         // --- Download ---
@@ -8162,7 +8215,7 @@
                 // The local app also exposes HTTP download endpoints, so try those
                 // before giving up. A static host answers with HTML/404 instead.
                 const askOne = async (origin) => {
-                    const response = await fetch(origin + '/api/download', {
+                    const response = await fetch(withDevice(origin) + '/api/download', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ url: url })

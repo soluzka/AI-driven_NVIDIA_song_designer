@@ -6784,16 +6784,8 @@
                 };
                 actions.appendChild(wake);
                 actions.appendChild(connect);
-                // The tunnel's PC routes (playback and downloads) want this device's
-                // key. On the PC the button shows it; on a phone it asks for it once.
-                const pair = document.createElement('button');
-                pair.textContent = 'Pair this device';
-                pair.title = 'Only authorised devices can use this PC through the tunnel';
-                pair.onclick = (clickEvent) => {
-                    clickEvent.stopPropagation();
-                    pairDevice();
-                };
-                actions.appendChild(pair);
+                // Pairing is not in this panel: it lives once, in the header, where it
+                // is visible before a song is ever asked for.
 
                 // The words come first and are labelled, because they are the part
                 // someone wants to read while the song plays.
@@ -8191,7 +8183,7 @@
                 return;
             }
             const typed = window.prompt('Paste the device key shown on the PC.\n\n'
-                + 'On the PC: open the site there, press “Pair this device”, and copy the key.');
+                + 'On the PC: open the site there, press “Pair device” in the top bar, and copy the key.');
             if (!typed || !typed.trim()) return;
             try { localStorage.setItem('deviceKey', typed.trim()); } catch (err) {}
             if (window.showToast) {

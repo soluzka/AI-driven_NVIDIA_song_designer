@@ -17,8 +17,10 @@ one file, one reader, deleted as soon as it has been served.
 """
 
 import hashlib
+import ipaddress
 import os
 import re
+import socket
 import subprocess
 import shutil
 import sys
@@ -133,8 +135,66 @@ def _set(token: str, **fields) -> None:
             job.update(fields)
 
 
+def _host_is_public(host: str) -> bool:
+    """False for a loopback, private or otherwise local address.
+
+    This service fetches whatever it is handed, on somebody else's machine, so a
+    host that resolves to this machine or its network is never a video. Names are
+    resolved rather than matched, because a public-looking name can point anywhere
+    (127.0.0.1.nip.io) and a decimal or octal address is not a dotted quad.
+    """
+    name = (host or '').strip().strip('[]').rstrip('.').lower()
+    if not name:
+        return False
+    if name in ('localhost', 'localhost.localdomain'):
+        return False
+    if name.endswith(('.localhost', '.local', '.internal', '.lan', '.home.arpa')):
+        return False
+
+    try:
+        addresses = [ipaddress.ip_address(name)]
+    except ValueError:
+        addresses = []
+    if not addresses:
+        try:
+            addresses = [ipaddress.ip_address(info[4][0])
+                         for info in socket.getaddrinfo(name, None)]
+        except (OSError, ValueError):
+            return False
+    if not addresses:
+        return False
+
+    for address in addresses:
+        if (address.is_private or address.is_loopback or address.is_link_local
+                or address.is_reserved or address.is_multicast or address.is_unspecified):
+            return False
+    return True
+
+
 def _is_supported_url(url: str) -> bool:
-    return bool(re.match(r'^https?://[^\s/]+', url))
+    """An http(s) link to a public host, and nothing else.
+
+    Every route that takes a link from the page goes through here. A leaked device
+    key could otherwise turn this machine into a fetcher for its own loopback and
+    whatever else the network reaches.
+    """
+    if not isinstance(url, str):
+        return False
+    url = url.strip()
+    if not re.match(r'^https?://', url, re.I):
+        return False
+    try:
+        parts = urlparse(url)
+    except ValueError:
+        return False
+    if parts.scheme.lower() not in ('http', 'https'):
+        return False
+    if parts.username or parts.password:
+        return False
+    host = parts.hostname or ''
+    if not host or any(ch.isspace() for ch in host):
+        return False
+    return _host_is_public(host)
 
 
 # yt-dlp can imitate a real browser's TLS fingerprint when curl_cffi is
@@ -546,7 +606,7 @@ def api_play():
     always allowed.
     """
     url = request.args.get('url', '').strip()
-    if not re.match(r'^https?://', url):
+    if not _is_supported_url(url):
         return jsonify({'error': 'That is not a video link'}), 400
 
     key = hashlib.sha1(url.encode('utf-8')).hexdigest()
@@ -633,7 +693,7 @@ def api_stream():
     segments come back through here as well.
     """
     target = request.args.get('url', '').strip()
-    if not re.match(r'^https?://', target):
+    if not _is_supported_url(target):
         return jsonify({'error': 'That is not a media link'}), 400
 
     # The CDNs check where the request appears to come from, and refuse a bare

@@ -2194,9 +2194,9 @@
                 let doc = null;
                 for (const base of bases) {
                     try {
-                        const response = await fetchBounded(withDevice(base + '/api/top'), {
+                        const response = await fetchBounded(base + '/api/top', {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: Object.assign({ 'Content-Type': 'application/json' }, deviceHeaders()),
                             body: JSON.stringify(wanted),
                         }, 90000);
                         const parsed = await response.json().catch(() => null);
@@ -7871,9 +7871,31 @@
                     player.addEventListener('loadeddata', () => {
                         if (poster) poster.style.display = 'none';
                     });
+                    player.addEventListener('loadedmetadata', () => {
+                        if (!resumeAt) return;
+                        try { player.currentTime = resumeAt; } catch (err) {}
+                        resumeAt = 0;
+                        player.play().catch(() => {});
+                    });
+                    // A signed link expires; a long video outlives it. When that happens
+                    // the element reports only "error", so ask the address what it is: a
+                    // refused link is re-minted once and playback picks up where it stopped.
+                    let renewed = false;
                     player.addEventListener('error', async () => {
+                        const at = player.currentTime || 0;
+                        const refused = await refusedByDeviceGate(player.currentSrc || player.src || stream.direct[0]);
+                        if (refused && !renewed && deviceKey() && stream.tokenless) {
+                            renewed = true;
+                            const fresh = await mediaUrl(stream.tokenless);
+                            if (fresh && fresh !== stream.tokenless) {
+                                resumeAt = at;
+                                player.src = fresh;
+                                player.load();
+                                return;
+                            }
+                        }
                         openPlayer(url, title, desc, thumbnail);
-                        if (await refusedByDeviceGate(stream.direct[0])) {
+                        if (refused) {
                             showToast('error', 'This device is not authorised', NOT_PAIRED, { autoClose: 15000 });
                             return;
                         }
@@ -7942,7 +7964,10 @@
                     let refused = false;
                     for (const candidate of candidates) {
                         try {
-                            const attempt = await fetch(candidate, { signal: playerFetch.signal });
+                            const attempt = await fetch(candidate, {
+                                signal: playerFetch.signal,
+                                headers: deviceHeaders(),
+                            });
                             if (attempt.ok) { response = attempt; break; }
                             if (attempt.status === 401) refused = true;
                         } catch (err) {
@@ -8010,8 +8035,15 @@
                 // card tried was 101 MB - which is why it sat on "preparing" forever.
                 const direct = [];
                 if (location.protocol === 'http:') direct.push('http://127.0.0.1:8080' + route);
-                if (window.remoteSongApi) direct.push(withDevice(window.remoteSongApi + '/pc' + route));
-                playStream({ src: 'http://127.0.0.1:8080' + route, direct: direct });
+                // Through the tunnel the video element gets a signed link, not the key,
+                // so nothing replayable for the whole PC ends up in a request log. The
+                // unsigned address is kept beside it: it is what a renewal signs again.
+                let tokenless = '';
+                if (window.remoteSongApi) {
+                    tokenless = window.remoteSongApi + '/pc' + route;
+                    direct.push(await mediaUrl(tokenless));
+                }
+                playStream({ src: 'http://127.0.0.1:8080' + route, direct: direct, tokenless: tokenless });
             };
             const playButton = video.querySelector('.player-poster-play');
             if (playButton) playButton.addEventListener('click', startPlayback);
@@ -8037,6 +8069,8 @@
         // handler runs, which made the player flash open and shut. Ignore
         // backdrop clicks for a moment after opening; × and Escape still close.
         let playerOpenedAt = 0;
+        // Where a renewed link should resume, when a signed one expired mid-video.
+        let resumeAt = 0;
 
         // Closing has to silence the video, not just hide it. Removing the element
         // normally does that, but a media element that is still buffering can keep
@@ -8173,6 +8207,52 @@
             return url + (url.indexOf('?') === -1 ? '?' : '&') + 'k=' + encodeURIComponent(key);
         }
 
+        // fetch can carry the key in a header, and should: a header never lands in a
+        // tunnel log, a history entry or a link someone forwards.
+        function deviceHeaders() {
+            const key = deviceKey();
+            return key ? { 'x-device-key': key } : {};
+        }
+
+        // A video element and a download link cannot send a header, so the link they
+        // get carries a signed token instead: one /pc path, one target link, one
+        // expiry. The key itself is only ever sent, in a header, to mint it. An
+        // older service has no mint route, and then the key goes back in the URL -
+        // playing beats tidy.
+        async function mediaUrl(url) {
+            let parts;
+            try { parts = new URL(url); } catch (err) { return url; }
+            const host = String(window.remoteSongApi || '').replace(/\/+$/, '');
+            // Only a door carried through the tunnel asks for the key; a loopback or LAN
+            // door never checks it, so those links stay untouched. The link's own tunnel
+            // origin signs it, so a renewal still works after the address has changed.
+            const carried = /^\/pc\//.test(parts.pathname)
+                && (parts.origin === host || /\.trycloudflare\.com$/i.test(parts.hostname));
+            if (!carried) return url;
+            const key = deviceKey();
+            if (!key) return url;
+            try {
+                const answer = await fetch(parts.origin + '/api/device/token', {
+                    method: 'POST',
+                    headers: Object.assign({ 'Content-Type': 'application/json' }, deviceHeaders()),
+                    body: JSON.stringify({ path: parts.pathname, url: parts.searchParams.get('url') || '' }),
+                });
+                if (!answer.ok) return withDevice(url);
+                const body = await answer.json();
+                if (!body || !body.token) return withDevice(url);
+                return url + (url.indexOf('?') === -1 ? '?' : '&')
+                    + 't=' + encodeURIComponent(body.token)
+                    + '&e=' + encodeURIComponent(String(body.exp));
+            } catch (err) {
+                return withDevice(url);
+            }
+        }
+
+        async function downloadLink(path) {
+            const base = downloadOrigin ? downloadOrigin + path : apiUrl(path);
+            return mediaUrl(base);
+        }
+
         async function pairDevice() {
             let key = deviceKey();
             if (!key) {
@@ -8201,9 +8281,11 @@
             }
         }
 
+        // These are called with fetch, so they carry the key in a header. Only the
+        // link a browser navigates to is signed, by downloadLink().
         function downloadUrl(path) {
-            if (downloadOrigin) return withDevice(downloadOrigin + path);
-            return withDevice(apiUrl(path));
+            if (downloadOrigin) return downloadOrigin + path;
+            return apiUrl(path);
         }
 
         // A video element reports only "error" - it never shows the status code, so a
@@ -8246,9 +8328,9 @@
                 // The local app also exposes HTTP download endpoints, so try those
                 // before giving up. A static host answers with HTML/404 instead.
                 const askOne = async (origin) => {
-                    const response = await fetch(withDevice(origin) + '/api/download', {
+                    const response = await fetch(origin + '/api/download', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: Object.assign({ 'Content-Type': 'application/json' }, deviceHeaders()),
                         body: JSON.stringify({ url: url })
                     });
                     const isJson = (response.headers.get('content-type') || '').includes('application/json');
@@ -8345,7 +8427,7 @@
             let misses = 0;
 
             const tick = () => {
-                fetch(downloadUrl('/api/download/' + token))
+                fetch(downloadUrl('/api/download/' + token), { headers: deviceHeaders() })
                     .then((response) => response.json())
                     .then((job) => {
                         misses = 0;
@@ -8413,7 +8495,7 @@
             }
         }
 
-        function handleDownloadComplete(data) {
+                    async function handleDownloadComplete(data) {
             const dl = window._activeDownloads && window._activeDownloads[data.url];
             if (dl) {
                 removeToast(dl.toast);
@@ -8433,7 +8515,7 @@
                 // iframe: an iframe that receives Content-Disposition: attachment is
                 // ignored by several phone browsers, so the file was fetched and
                 // thrown away. A new tab keeps this page where it is either way.
-                const href = downloadUrl('/download_file/' + data.token);
+                const href = await downloadLink('/download_file/' + data.token);
                 const link = document.createElement('a');
                 link.href = href;
                 link.download = (data.title || 'video') + '.mp4';

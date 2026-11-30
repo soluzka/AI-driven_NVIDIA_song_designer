@@ -17,6 +17,8 @@ sits in ACE_CHECKPOINT and the weights were fetched once during setup.
 
 import atexit
 import gc
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -1291,15 +1293,48 @@ def _device_key():
     return key
 
 
-def _device_allowed():
-    """True when the request carries this machine's device key.
+# A media element cannot send a header, so a URL it is handed has to carry its
+# own permission. A signed token is that permission: bound to one /pc path, to the
+# one link it was minted for, and to an expiry. It is signed with the device key,
+# so rotating the key retires every link already handed out. A viewing session is
+# the unit: a video re-requests ranges for as long as it plays.
+TOKEN_TTL = int(os.environ.get('DEVICE_TOKEN_TTL') or 6 * 3600)
 
-    The key arrives as ?k= because a video element cannot send a header, which is
-    what the player needs; x-device-key is accepted too so a scripted call need
-    not put it in a URL.
+
+def _token_signature(path, url, exp):
+    message = '%s\n%s\n%d' % (path, url or '', exp)
+    return hmac.new(_device_key().encode('utf-8'), message.encode('utf-8'),
+                    hashlib.sha256).hexdigest()[:32]
+
+
+def _token_allowed():
+    """True when ?t= and ?e= sign this path (and this link) and have not expired."""
+    token = (request.args.get('t') or '').strip()
+    raw_exp = (request.args.get('e') or '').strip()
+    if not token or not raw_exp:
+        return False
+    try:
+        exp = int(raw_exp)
+    except ValueError:
+        return False
+    if exp < time.time():
+        return False
+    expected = _token_signature(request.path, request.args.get('url') or '', exp)
+    return hmac.compare_digest(token, expected)
+
+
+def _device_allowed():
+    """True when the request carries this machine's device key or a signed link.
+
+    JSON routes are called with fetch, so they send x-device-key and the key never
+    enters a URL. A video element and a download link cannot send a header, so they
+    carry ?t=&?e= minted by /api/device/token. ?k= is still accepted for a page
+    copy that predates signing, so a phone mid-session does not go dark.
     """
     supplied = (request.args.get('k') or request.headers.get('x-device-key') or '').strip()
-    return bool(supplied) and secrets.compare_digest(supplied, _device_key())
+    if supplied and secrets.compare_digest(supplied, _device_key()):
+        return True
+    return _token_allowed()
 
 
 @app.route('/api/device/key')
@@ -1313,6 +1348,29 @@ def api_device_key():
     """
     return jsonify({'error': 'the device key is not served on this port',
                     'hint': 'http://127.0.0.1:%d/api/device/key' % KEY_PORT}), 403
+
+
+@app.route('/api/device/token', methods=['POST', 'OPTIONS'])
+def api_device_token():
+    """Mint a signed link for one /pc path.
+
+    The key arrives in a header here, which is the only way this device's secret
+    ever travels: what goes into a media URL, and so into a tunnel log, is a token
+    for that path with an expiry, not the key.
+    """
+    if request.method == 'OPTIONS':
+        return ('', 204)
+    supplied = (request.headers.get('x-device-key') or '').strip()
+    if not supplied or not secrets.compare_digest(supplied, _device_key()):
+        return jsonify({'error': 'This device is not authorised to mint playback links.',
+                        'need': 'device key'}), 401
+    data = request.get_json(silent=True) or {}
+    path = (data.get('path') or '').strip()
+    target = (data.get('url') or '').strip()
+    if not path.startswith('/pc/'):
+        return jsonify({'error': 'Only /pc paths can be signed.'}), 400
+    exp = int(time.time()) + TOKEN_TTL
+    return jsonify({'token': _token_signature(path, target, exp), 'exp': exp, 'ttl': TOKEN_TTL})
 
 
 @app.route('/pc/<path:rest>', methods=['GET', 'POST', 'HEAD', 'OPTIONS'])
@@ -1341,9 +1399,10 @@ def pc_proxy(rest):
     import urllib.request
 
     target = _downloader_base() + '/' + rest
-    # The device key is this door's, not the downloader's, so it is dropped rather
-    # than forwarded: the other service keeps no copy of it.
-    pairs = [(name, value) for name, value in request.args.items(multi=True) if name != 'k']
+    # The device key and the signed link are this door's, not the downloader's, so
+    # they are dropped rather than forwarded: the other service keeps no copy.
+    pairs = [(name, value) for name, value in request.args.items(multi=True)
+             if name not in ('k', 't', 'e')]
     query = urllib.parse.urlencode(pairs)
     if query:
         target += '?' + query

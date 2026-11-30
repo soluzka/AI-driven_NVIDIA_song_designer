@@ -537,7 +537,7 @@ loopback, so one address covers everything a phone cannot reach.
 | `/api/song`, `/api/song/<token>`, `/song_file/<token>` | the song service | composing, progress, saving |
 | `/api/lyrics`, `/health` | the song service | lyrics, the badge |
 | `/api/top` | downloader **8080** | the Top 100 button |
-| `/pc/<anything>` | downloader **8080** | `api/play`, `download_file`, progress — TikTok and Dailymotion playback; needs the device key |
+| `/pc/<anything>` | downloader **8080** | `api/play`, `download_file`, progress — TikTok and Dailymotion playback; needs the device key, or a link signed with it |
 
 yt-dlp has to run on this machine (YouTube refuses a datacentre address), so the
 file is fetched here and streamed back; `Range` is forwarded, which lets the
@@ -577,7 +577,14 @@ for development; and sleeping is on that list — this PC sleeps after fifteen
 minutes on power. Holding the address is no longer enough to download through
 this machine or browse the Top 100: `/pc/<anything>` (playback, `download_file`,
 `api/download`) and `/api/top` answer **401** unless the request carries this
-machine's device key, as `?k=…` or `x-device-key`. The key is `build/device_key`
+machine's device key or a link signed with it. JSON calls send `x-device-key` in
+a header; a video element and a download link cannot send headers, so they carry
+`?t=…&e=…` instead — a token for that one `/pc` path and that one link, good for
+`DEVICE_TOKEN_TTL` (6 hours by default). So the key never appears in a URL, a
+tunnel log or a download history, and rotating it retires every link already
+handed out. Tokens are minted by `POST /api/device/token`, which needs the key in
+the header; an older service without that route still takes `?k=`, and the page
+falls back to it. The key is `build/device_key`
 (gitignored, made on first use) and is served only on `127.0.0.1:8091`
 (`DEVICE_KEY_PORT`), which no tunnel points at — the tunnelled port refuses
 `/api/device/key` with 403, so even a proxy that adds no headers cannot leak it.

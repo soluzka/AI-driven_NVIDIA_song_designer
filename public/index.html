@@ -8211,7 +8211,12 @@
         // for one byte and read the code, so the message can name the real cause.
         async function refusedByDeviceGate(url) {
             try {
-                const answer = await fetch(url, { headers: { Range: 'bytes=0-0' } });
+                // No custom header and no Range: a plain GET is a simple request, so no
+                // preflight is involved and a cross-origin 401 can still be read. Asking
+                // for bytes 0-0 needed a header the service's CORS list does not allow,
+                // and the refused preflight made the probe answer false exactly where it
+                // mattered - on a phone. The body is cancelled as soon as headers arrive.
+                const answer = await fetch(url, { cache: 'no-store' });
                 const status = answer.status;
                 try { if (answer.body && answer.body.cancel) await answer.body.cancel(); } catch (err) {}
                 return status === 401;

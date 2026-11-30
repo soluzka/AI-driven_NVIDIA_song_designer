@@ -1843,6 +1843,45 @@ def api_song_status(token):
         })
 
 
+AI_MARKER = 'AI-generated audio: ACE-Step v1 3.5B, local model.'
+
+
+def mark_ai_generated(path):
+    """Write the AI disclosure into the wav as a RIFF INFO comment.
+
+    ACE-Step asks for AI involvement to be disclosed, and a downloaded render is
+    otherwise indistinguishable from a recording. The LIST/INFO chunk is appended
+    after the samples and the RIFF size is corrected, so a player that ignores
+    INFO reads the audio byte for byte as before. Idempotent: a file already
+    carrying the marker is left alone. Returns True when it was just stamped.
+    """
+    try:
+        with open(path, 'rb') as fh:
+            head = fh.read(12)
+            if len(head) < 12 or head[:4] != b'RIFF' or head[8:12] != b'WAVE':
+                return False
+            fh.seek(0, os.SEEK_END)
+            end = fh.tell()
+            fh.seek(max(0, end - 8192))
+            if AI_MARKER.encode('ascii') in fh.read():
+                return False
+        text = AI_MARKER.encode('ascii') + b'\x00'
+        if len(text) % 2:
+            text += b'\x00'
+        info = b'INFO' + b'ICMT' + len(text).to_bytes(4, 'little') + text
+        chunk = b'LIST' + len(info).to_bytes(4, 'little') + info
+        with open(path, 'r+b') as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.write(chunk)
+            total = fh.tell()
+            fh.seek(4)
+            fh.write((total - 8).to_bytes(4, 'little'))
+        return True
+    except OSError as exc:
+        print('could not mark %s as AI-generated: %r' % (path, exc), flush=True)
+        return False
+
+
 @app.route('/song_file/<token>')
 def song_file(token):
     with _jobs_lock:
@@ -1868,8 +1907,9 @@ def song_file(token):
     # The job stays until a later one replaces it: the page reads this file once
     # for the player and again when "Save the song" is clicked, and a reloaded
     # page may ask for it a third time.
+    mark_ai_generated(path)
     return send_file(path, as_attachment=True,
-                     download_name=f'library-song-{label}.wav',
+                     download_name=f'library-song-{label}-ai-generated.wav',
                      mimetype='audio/wav')
 
 
@@ -1996,7 +2036,8 @@ def last_song():
     path = os.path.join(HERE, 'logs', 'last_song.wav')
     if not os.path.exists(path):
         return jsonify({'error': 'Nothing has been rendered yet'}), 404
-    return send_file(path, as_attachment=True, download_name='last-song.wav',
+    mark_ai_generated(path)
+    return send_file(path, as_attachment=True, download_name='last-song-ai-generated.wav',
                      mimetype='audio/wav')
 
 

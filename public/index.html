@@ -815,6 +815,14 @@
             margin: 8px 0;
         }
         .player-generate .gen-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        /* ACE-Step asks for AI involvement to be disclosed; the saved file says so in
+           its name and inside it, and this is the same statement on the page. */
+        .gen-ai-note {
+            margin-top: 10px;
+            font-size: 10.5px;
+            line-height: 1.6;
+            opacity: 0.65;
+        }
         .gen-audio { width: 100%; display: block; padding: 18px 16px; background: #05090a; }
         .gen-lyrics { margin-top: 6px; font-size: 12.5px; line-height: 1.75; color: var(--text); }
         .gen-lyrics-title {
@@ -5280,7 +5288,7 @@
                 download.textContent = 'Download';
                 download.href = objectUrl;
                 download.download = (item.title || 'song').replace(/[^a-z0-9]+/gi, '-').toLowerCase()
-                    + (isVideo ? '.webm' : '.wav');
+                    + '-ai-generated' + (isVideo ? '.webm' : '.wav');
                 const drop = document.createElement('button');
                 drop.className = 'drop';
                 drop.textContent = 'Delete';
@@ -6710,7 +6718,10 @@
                 saveAudio.className = 'gen-open';
                 saveAudio.textContent = 'Save the WAV';
                 saveAudio.href = url;
-                saveAudio.download = 'library-song' + extension;
+                // The suffix travels with the file, so a copy that leaves the page still
+                // says what made it. The song service stamps the same words into the wav
+                // as a RIFF INFO comment.
+                saveAudio.download = 'library-song-ai-generated' + extension;
                 const saveLyrics = document.createElement('a');
                 saveLyrics.className = 'gen-open';
                 saveLyrics.textContent = 'Save the lyrics';
@@ -6776,7 +6787,11 @@
                 lyricHead.textContent = (writtenByModel ? 'Lyrics, written by the model' : 'Lyrics, written for this song')
                     + ` (${lyrics.reduce((count, part) => count + part.lines.length, 0)} lines)`;
 
-                panel.append(head, lyricHead, list, note, actions);
+                const aiNote = document.createElement('div');
+                aiNote.className = 'gen-ai-note';
+                aiNote.textContent = 'Made by a local AI model (ACE-Step). A saved song is named '
+                    + '-ai-generated and carries an “AI-generated audio” marker inside the wav.';
+                panel.append(head, lyricHead, list, note, actions, aiNote);
 
                 // The model reports its stage and its elapsed seconds into #songStatus,
                 // and that div lived in the stage - which is emptied the moment the
@@ -10205,8 +10220,10 @@
                 fitSay('There is nothing to save yet: record a phrase first.');
                 return;
             }
+            // The fitted phrase on its own is the page's own audio, not the model's, so
+            // only a song the service rendered gets the marker.
             const name = fit.mixUrl
-                ? 'song-with-your-voice.wav'
+                ? 'song-with-your-voice-ai-generated.wav'
                 : 'voice fit - ' + ((fitSong && fitSong.genre) || 'neutral') + '.wav';
             const handOver = (href) => {
                 const link = document.createElement('a');

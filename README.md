@@ -1116,7 +1116,7 @@ runtime — while Kaggle's token can.
 | Requirement | Why | What it looks like when missing |
 | --- | --- | --- |
 | A verified phone number | Kaggle gives no GPU *and* no internet to an unverified account | **Queued** forever, or CPU with `Could not resolve host: github.com` |
-| A free GPU hour left this week | ~30 hours, shared across all kernels | refused or queued indefinitely |
+| A free GPU hour left this week | ~30 hours, shared across all kernels | **Kaggle refused the run** in the panel, and the press is refunded |
 | `enableInternet` granted | the kernel clones and installs ~10 GB | `NO INTERNET in this kernel` |
 | A token that may **read** the kernel | `kaggle kernels output …` fetches the log | `Permission 'kernels.get' was denied` |
 | A private kernel | the pushed code carries the join key | a public kernel would publish the key |
@@ -1146,6 +1146,14 @@ runtime — while Kaggle's token can.
 `configured: false` means no Kaggle secret yet. `started` in `POST /api/gpu/start`
 means Kaggle accepted the run, not that a GPU is on the pool: the card has to boot,
 install ~10 GB of weights and publish.
+
+The site also reads the run itself — `/kernels/status?userName=&kernelSlug=`, and the
+kernel's log when Kaggle gives no reason — so a push it accepted but never gave a card
+to is reported in **Get the AI** as **Kaggle refused the run: …**. That press is then
+refunded: `gpu:started_at` is cleared, so there is no thirty-minute cooldown and no
+ninety-minute boot window spent on a GPU that never existed, and **Start Kaggle** is
+open again at once. A run left queued past that window is treated the same way,
+because a queued version holds no card and replacing it costs nothing.
 
 **Pushing a kernel version by hand** makes the same call the button does:
 

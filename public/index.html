@@ -5539,9 +5539,15 @@
                             // the first was looked at, so a card warming from the second
                             // read as idle and the badge stayed red through the whole
                             // boot it was meant to report.
+                            // Only a run Kaggle still holds can be warming. A run it
+                            // refused - the week's GPU hours are the usual reason -
+                            // never got a card, and calling that a boot kept the badge
+                            // amber, and the press refused, for ninety minutes.
+                            const runState = String((gpuInfo.status && gpuInfo.status.state) || '').toLowerCase();
+                            const alive = !runState || runState === 'queued' || runState === 'running';
                             const pressed = Number(gpuInfo.lastStart) || 0;
                             const ran = Date.parse(String((gpuInfo.status && gpuInfo.status.lastRunTime) || '')) || 0;
-                            const last = Math.max(pressed, ran);
+                            const last = alive && !gpuInfo.refused ? Math.max(pressed, ran) : 0;
                             if (last && Date.now() - last < 90 * 60000) {
                                 booting = Math.max(1, Math.round((Date.now() - last) / 60000));
                             }
@@ -5599,14 +5605,26 @@
             try {
                 const answer = await fetchBounded('/api/gpu/status', { cache: 'no-store' }, 8000);
                 const info = await answer.json();
+                const lastRun = info.status && info.status.lastRunTime
+                    ? new Date(info.status.lastRunTime).toLocaleString() : 'none yet';
+                // A press Kaggle accepted but never gave a card to is not a start:
+                // say what happened instead of counting down a cooldown on it.
+                if (info.refused) {
+                    const why = String((info.status && info.status.failure) || '');
+                    box.textContent = (why
+                        ? 'Kaggle refused the run: ' + why
+                        : 'Kaggle never gave the run a GPU: ' + (info.error || 'it did not start'))
+                        + ' · nothing was started, so Start Kaggle is open again';
+                    return;
+                }
                 const started = Number(info.lastStart) || 0;
                 const cooldown = started
                     ? Math.max(0, Math.round((started + 30 * 60000 - Date.now()) / 60000)) : 0;
-                const lastRun = info.status && info.status.lastRunTime
-                    ? new Date(info.status.lastRunTime).toLocaleString() : 'none yet';
+                const runState = String((info.status && info.status.state) || '').toLowerCase();
                 box.textContent = 'Kaggle: '
                     + (info.configured ? 'account connected' : 'no account set on this deployment')
                     + ' · kernel last ran ' + lastRun
+                    + (runState ? ' (' + runState + ')' : '')
                     + (cooldown ? ' · next start opens in ' + cooldown + ' min' : ' · a start is available now');
             } catch (err) {
                 box.textContent = 'Kaggle: status unavailable ('
@@ -6332,6 +6350,10 @@
                 showToast('error', 'No GPU was started', (err && err.message) || 'the request failed');
             }
             if (typeof refreshPoolBadge === 'function') refreshPoolBadge();
+            // Kaggle accepts a push before it decides whether a card is free, so the
+            // refusal - the weekly hours being gone - is read back here rather than
+            // assumed from the request having been accepted.
+            if (typeof refreshKaggleDetails === 'function') refreshKaggleDetails();
         }
 
         async function wakeLocalAI() {

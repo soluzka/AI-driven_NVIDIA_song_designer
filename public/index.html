@@ -2359,51 +2359,57 @@
         const REMIX_STYLES = {
             dubstep: { bpm: 140, keys: ['F minor', 'G minor'], mood: 'heavy and patient, all weight on the low end', palette: 'sodium orange on wet asphalt',
                 instruments: ['half-time kick and snare', 'a wobbling sub that answers the vocal', 'granular riser', 'clipped rimshot fills'],
-                sample: 'Lift one phrase from the original, pitch it down an octave and let it be the only voice in the drop.' },
+                sample: 'Sing or play one phrase of your own, pitch it down an octave and let it be the only voice in the drop.' },
             riddim: { bpm: 150, keys: ['D minor', 'E minor'], mood: 'mechanical and relentless', palette: 'chrome and cold blue',
                 instruments: ['square-wave bass stabs', 'programmed triplet hats', 'noise sweep', 'dry clap'],
-                sample: 'Take the original hardest consonant and chop it into a one-bar rhythm.' },
+                sample: 'Record your own hardest consonant and chop it into a one-bar rhythm.' },
             techno: { bpm: 132, keys: ['A minor', 'C minor'], mood: 'steady and hypnotic, built for a long room', palette: 'concrete grey with one red light',
                 instruments: ['four-on-the-floor kick', 'off-grid ride', 'detuned chord stab', 'long tape delay'],
-                sample: 'Loop two seconds of the original room tone and let it be the pad.' },
+                sample: 'Loop two seconds of room tone you recorded and let it be the pad.' },
             house: { bpm: 124, keys: ['B minor', 'F# minor'], mood: 'warm, rolling and human', palette: 'sun-bleached yellow and dusty pink',
                 instruments: ['shuffled hats', 'round bassline', 'Rhodes chords', 'hand percussion'],
-                sample: 'Chop the original vocal into a single syllable and repeat it as the hook.' },
+                sample: 'Sing one syllable of your own, chop it, and repeat it as the hook.' },
             'drum and bass': { bpm: 174, keys: ['G minor', 'D minor'], mood: 'restless, fast and wide open', palette: 'petrol blue and hard white',
                 instruments: ['breakbeat edits', 'reese bass', 'shaker layer', 'reverse cymbal'],
-                sample: 'Rebuild the original drum hit into a two-step break and keep its reverb tail.' },
+                sample: 'Program a two-step break from your own drum hits and keep their reverb tail.' },
             jungle: { bpm: 168, keys: ['A minor', 'E minor'], mood: 'chopped, ecstatic and loose', palette: 'deep green with gold dust',
                 instruments: ['amen-style cuts', 'sub bass', 'dub chords', 'vocal stabs'],
-                sample: 'Take the original snare, stretch it, and answer it with the source vocal.' },
+                sample: 'Program your own snare, stretch it, and answer it with a vocal you recorded.' },
             reggae: { bpm: 74, keys: ['A minor', 'D minor'], mood: 'patient and spacious, everything sitting back', palette: 'faded green and brass',
                 instruments: ['one-drop drums', 'rounded bass', 'skank guitar', 'melodica'],
-                sample: 'Keep the original vocal dry and put it against a one-drop rebuilt from scratch.' },
+                sample: 'Sing the vocal yourself, keep it dry, and set it against a one-drop you build from scratch.' },
             dub: { bpm: 72, keys: ['E minor', 'A minor'], mood: 'deep, echo-heavy and slow to arrive', palette: 'indigo and tape hiss',
                 instruments: ['one-drop drums', 'sub bass', 'spring reverb throws', 'melodica'],
-                sample: 'Send one phrase of the original through a long tape delay and mix it as the lead.' },
+                sample: 'Send one phrase you played through a long tape delay and mix it as the lead.' },
             'hip hop': { bpm: 88, keys: ['C minor', 'F minor'], mood: 'dusty and conversational', palette: 'sepia with a single neon accent',
                 instruments: ['boom-bap drums', 'upright bass', 'muted electric piano', 'finger snaps'],
-                sample: 'Loop four bars of the original and keep the room, not the crackle.' },
+                sample: 'Play four bars of your own, loop them, and keep the room, not the crackle.' },
             trap: { bpm: 78, keys: ['F minor', 'G# minor'], mood: 'still and heavy, all space between hits', palette: 'black glass and violet',
                 instruments: ['808 slides', 'triplet hats', 'bell melody', 'wide clap'],
-                sample: 'Take the original hook and let it decay under an 808 slide.' },
+                sample: 'Write your own hook and let it decay under an 808 slide.' },
             ambient: { bpm: 68, keys: ['D minor', 'B minor'], mood: 'slow, open and unresolved', palette: 'white fog and pale blue',
                 instruments: ['sustained pad', 'field recording', 'felt piano', 'distant bell'],
-                sample: 'Stretch a single second of the original into a forty-second pad.' },
+                sample: 'Stretch a single second of your own recording into a forty-second pad.' },
             trance: { bpm: 138, keys: ['A minor', 'E minor'], mood: 'euphoric and forward-moving', palette: 'sunrise gold on deep blue',
                 instruments: ['rolling bass', 'supersaw chords', 'long build', 'plucked lead'],
-                sample: 'Use the original melody as the breakdown theme, then return it twice as wide.' },
+                sample: 'Write your own melody for the breakdown theme, then return it twice as wide.' },
             garage: { bpm: 134, keys: ['F minor', 'C minor'], mood: 'skipping and intimate', palette: 'mint green and wet pavement',
                 instruments: ['shuffled two-step drums', 'rubbery bass', 'chopped vocal', 'detuned keys'],
-                sample: 'Cut the original vocal into a stutter and place it off the grid.' },
+                sample: 'Sing a syllable of your own, cut it into a stutter and place it off the grid.' },
             'lo-fi': { bpm: 82, keys: ['C minor', 'A minor'], mood: 'soft and half-awake', palette: 'mustard and worn paper',
                 instruments: ['soft drums', 'tape-wobbled keys', 'muted bass', 'rain texture'],
-                sample: 'Run the original chord bed through tape wobble and play it two octaves down.' },
+                sample: 'Play your own chord bed, run it through tape wobble and drop it two octaves down.' },
         };
 
         const REMIX_NEUTRAL = { bpm: 110, keys: ['A minor', 'D minor'], mood: 'open and curious, not yet committed to a scene', palette: 'ink black with one warm light',
             instruments: ['steady kick and rimshot', 'held chord bed', 'one melodic motif', 'room noise as texture'],
-            sample: 'Choose one gesture from the original — a word, a chord, a hit — and build everything else around it.' };
+            sample: 'Choose one gesture of your own — a word, a chord, a hit — and build everything else around it.' };
+
+        // Every sample suggestion above is played or sung by the person using the
+        // brief, never lifted from the linked video: reusing a recognisable
+        // third-party recording or clip is the user's clearance call, not the
+        // app's, so the brief says so instead of implying the source is free to cut.
+        const SAMPLE_CLEARANCE = 'Nothing in this brief licenses the linked video: the audio and any footage you reuse must be your own or cleared, and a recognisable third-party sample needs permission.';
 
         // Genre names in the index are often compound - "reggae / dancehall",
         // "rock / metal", "drum and bass / jungle". Looking those up as one key
@@ -2584,7 +2590,7 @@
             doc.remix.structure.forEach(step => lines.push(`${step[0]}  ${step[1]}`));
             lines.push('', 'HOOK', doc.remix.hook);
             lines.push('', 'VISUALS', doc.remix.visuals);
-            lines.push('', 'SAMPLE', doc.remix.sample);
+            lines.push('', 'SAMPLE', doc.remix.sample, SAMPLE_CLEARANCE);
             lines.push('', doc.note);
             return lines.join('\n');
         }
@@ -2612,7 +2618,7 @@
                         <section><h4>Structure</h4><ul>${doc.remix.structure.map(step).join('')}</ul></section>
                         <section><h4>Hook</h4><p class="remix-hook">${escapeHtml(doc.remix.hook)}</p></section>
                         <section><h4>Visuals</h4><p>${escapeHtml(doc.remix.visuals)}</p></section>
-                        <section><h4>Sample strategy</h4><p>${escapeHtml(doc.remix.sample)}</p></section>
+                        <section><h4>Sample strategy</h4><p>${escapeHtml(doc.remix.sample)}</p><p class="remix-note">${escapeHtml(SAMPLE_CLEARANCE)}</p></section>
                         <p class="remix-note">${escapeHtml(doc.note)}</p>
                         <div class="remix-actions"><button class="remix-copy" onclick="copyRemix(event, '${cardId}')">Copy brief</button></div>`;
                     panel.dataset.rendered = '1';

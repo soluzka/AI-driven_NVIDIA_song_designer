@@ -285,6 +285,9 @@ VOICE_SERVICE = os.environ.get('VOICE_SERVICE', 'http://127.0.0.1:8095').rstrip(
 # the port it managed to bind instead.
 DOWNLOADER_URL = os.environ.get('DOWNLOADER_URL', '').rstrip('/')
 DOWNLOAD_PORT = int(os.environ.get('DOWNLOAD_PORT', '8080'))
+# The device key is served here, never on the port the tunnel carries: a proxy
+# that does not add Cloudflare's headers would otherwise hand it to the internet.
+KEY_PORT = int(os.environ.get('DEVICE_KEY_PORT') or 8091)
 
 
 def _downloader_base():
@@ -1299,32 +1302,17 @@ def _device_allowed():
     return bool(supplied) and secrets.compare_digest(supplied, _device_key())
 
 
-# Cloudflare stamps every request it carries, and overwrites these if a client
-# sends its own, so their presence means the request came down the tunnel. It
-# matters because cloudflared reaches this service over loopback: remote_addr is
-# 127.0.0.1 for a stranger on the tunnel exactly as it is for this machine, so
-# loopback alone cannot tell them apart.
-TUNNEL_HEADERS = ('cf-connecting-ip', 'cf-ray', 'cf-visitor',
-                  'x-forwarded-for', 'x-forwarded-proto')
-
-
-def _came_through_tunnel():
-    return any(request.headers.get(name) for name in TUNNEL_HEADERS)
-
-
 @app.route('/api/device/key')
 def api_device_key():
-    """The device key, to this machine only - never down the tunnel.
+    """Never served on this port.
 
-    Handing it to anyone who asked would undo the gate it protects, so a request
-    that arrived through Cloudflare is refused even though it reaches the service
-    over loopback. The page on the PC reads it here and keeps it; another device
-    is paired by pasting it in.
+    This is the port the tunnel points at, so anything here can be read by whoever
+    holds the address - Cloudflare headers or not. The key lives on its own
+    loopback-only port instead (KEY_PORT, 8091 by default), which no tunnel is
+    pointed at, so a proxy that adds no headers cannot leak it either.
     """
-    remote = (request.remote_addr or '').replace('::ffff:', '')
-    if remote not in ('127.0.0.1', '::1') or _came_through_tunnel():
-        return jsonify({'error': 'the device key is only handed to this machine'}), 403
-    return jsonify({'key': _device_key()})
+    return jsonify({'error': 'the device key is not served on this port',
+                    'hint': 'http://127.0.0.1:%d/api/device/key' % KEY_PORT}), 403
 
 
 @app.route('/pc/<path:rest>', methods=['GET', 'POST', 'HEAD', 'OPTIONS'])
@@ -2187,6 +2175,61 @@ class _MountPrefix:
 app.wsgi_app = _MountPrefix(app.wsgi_app, '/song')
 
 
+# --- The device key, on its own loopback-only port ------------------------
+# Same key, same check, different socket: 127.0.0.1:8091 is never published, so
+# reaching it means running a browser on this machine. The tunnel carries 8090.
+key_app = Flask('device-key')
+CORS(key_app, resources={r"/*": {
+    "origins": "*",
+    "methods": ["GET", "OPTIONS"],
+    "allow_headers": ["Content-Type"],
+    "max_age": 86400,
+}})
+
+
+@key_app.after_request
+def _key_allow_private_network(response):
+    # The deployed page is https and asks a loopback address, exactly as it does
+    # for the song service, so the same private-network answer is needed.
+    if request.headers.get('Access-Control-Request-Private-Network'):
+        response.headers['Access-Control-Allow-Private-Network'] = 'true'
+    return response
+
+
+@key_app.route('/api/device/key', methods=['GET', 'OPTIONS'])
+def device_key_loopback():
+    """The key, to a browser on this machine and nowhere else."""
+    if request.method == 'OPTIONS':
+        return ('', 204)
+    remote = (request.remote_addr or '').replace('::ffff:', '')
+    if remote not in ('127.0.0.1', '::1'):
+        return jsonify({'error': 'the device key is only handed to this machine'}), 403
+    return jsonify({'key': _device_key()})
+
+
+@key_app.route('/', defaults={'rest': ''})
+@key_app.route('/<path:rest>')
+def _key_not_found(rest):
+    return jsonify({'error': 'only /api/device/key is served on this port'}), 404
+
+
+def _start_key_server():
+    """Bind the key server to loopback, off the port the tunnel carries."""
+    from werkzeug.serving import make_server
+    try:
+        server = make_server('127.0.0.1', KEY_PORT, key_app, threaded=True)
+    except OSError as exc:
+        # A second copy, or the port taken by something else: the service still
+        # runs, and the page says the key could not be read.
+        print('device key port %d unavailable: %r' % (KEY_PORT, exc), flush=True)
+        return None
+    threading.Thread(target=server.serve_forever, name='device-key',
+                     daemon=True).start()
+    print('device key on http://127.0.0.1:%d/api/device/key (loopback only)'
+          % KEY_PORT, flush=True)
+    return server
+
+
 if __name__ == '__main__':
     # The page looks for this service on 8090, so an empty or zero PORT from the
     # environment must not turn into a random port.
@@ -2202,4 +2245,5 @@ if __name__ == '__main__':
         threading.Thread(target=_warm, daemon=True).start()
     # Otherwise loading happens on the first request so the service answers
     # health immediately.
+    _start_key_server()
     app.run(host=host, port=port, threaded=True)

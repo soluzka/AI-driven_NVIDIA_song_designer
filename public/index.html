@@ -8168,10 +8168,11 @@
         async function pairDevice() {
             let key = deviceKey();
             if (!key) {
-                // Only this machine may read the key, so on a phone this is refused
-                // and the person is asked for it instead.
+                // The key is on its own loopback port (8091), not the one the tunnel
+                // carries, so this only answers a browser running on this machine; on
+                // a phone the fetch fails and the person is asked for the key instead.
                 try {
-                    const answer = await fetch('http://127.0.0.1:8090/api/device/key', { cache: 'no-store' });
+                    const answer = await fetch('http://127.0.0.1:8091/api/device/key', { cache: 'no-store' });
                     if (answer.ok) {
                         const data = await answer.json();
                         if (data && data.key) key = data.key;

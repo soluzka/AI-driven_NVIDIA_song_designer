@@ -537,7 +537,7 @@ loopback, so one address covers everything a phone cannot reach.
 | `/api/song`, `/api/song/<token>`, `/song_file/<token>` | the song service | composing, progress, saving |
 | `/api/lyrics`, `/health` | the song service | lyrics, the badge |
 | `/api/top` | downloader **8080** | the Top 100 button |
-| `/pc/<anything>` | downloader **8080** | `api/play`, `download_file`, progress — TikTok and Dailymotion playback |
+| `/pc/<anything>` | downloader **8080** | `api/play`, `download_file`, progress — TikTok and Dailymotion playback; needs the device key |
 
 yt-dlp has to run on this machine (YouTube refuses a datacentre address), so the
 file is fetched here and streamed back; `Range` is forwarded, which lets the
@@ -573,9 +573,19 @@ problem — one hostname that survives restarts — at the cost of
 
 **The honest limits:** the tunnel is up only while the PC, the service and
 `cloudflared` are running; Quick Tunnels have no uptime guarantee and are meant
-for development; and anything holding the address can render songs on your GPU
-and use `yt-dlp` through `/pc`, since none of it has authentication. Sleeping is
-on that list — this PC sleeps after fifteen minutes on power.
+for development; and sleeping is on that list — this PC sleeps after fifteen
+minutes on power. Holding the address is no longer enough to download through
+this machine or browse the Top 100: `/pc/<anything>` (playback, `download_file`,
+`api/download`) and `/api/top` answer **401** unless the request carries this
+machine's device key, as `?k=…` or `x-device-key`. The key is `build/device_key`
+(gitignored, made on first use) and is served only on `127.0.0.1:8091`
+(`DEVICE_KEY_PORT`), which no tunnel points at — the tunnelled port refuses
+`/api/device/key` with 403, so even a proxy that adds no headers cannot leak it.
+On the PC, **Pair this device** shows the key; another device pastes it once and
+keeps it. The rest of the tunnel is still unauthenticated: `/api/song`,
+`/api/lyrics`, `/song_file` and `/health` render a song on your GPU for anyone
+holding the address, so the address is still a capability — just no longer a key
+to `yt-dlp`.
 
 ### What the deploy needs
 
@@ -1419,8 +1429,10 @@ The full walkthrough — tunnel commands, GPU reservation, systemd unit, image c
   `curl https://<worker>/api/song/endpoint` shows what the site holds; re-run the
   launcher, then reload the page.
 - **TikTok or Dailymotion will not play on a phone, but YouTube does** — the player
-  needs `/pc/api/play`; check `https://<tunnel>/pc/health` answers 200, else the tunnel
-  points elsewhere.
+  needs `/pc/api/play`, and `/pc` wants this device's key: without it the page says
+  the device is not authorised. Press **Pair this device** on the PC, copy the key,
+  paste it on the phone. `https://<tunnel>/pc/health` answering **401** proves the
+  tunnel reaches the service; a 404 or a connection error means it points elsewhere.
 - **Nothing started after a boot** — compare `LastBootUpTime` with
   `build\launcher_trace.txt`; no line within a minute means the entry did not run
   (re-run `tools\install_autostart.ps1`), a line but no services means the head of

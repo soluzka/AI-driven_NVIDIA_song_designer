@@ -508,22 +508,30 @@ function runAlive(run) {
 }
 
 // What to say about a run that never got a card, or '' when one may still come.
-// `lastStart` is this deployment's last accepted push: an older failure belongs to
-// an earlier press and says nothing about this one.
+// `lastStart` is this deployment's last accepted push, and it is the clock that
+// matters: Kaggle leaves lastRunTime at the last run that actually started, so a
+// press that is still queued carries a stale one - the run it names may be days
+// old, and judging the press by it hid exactly the case this is here for.
 function refusedRun(run, failure, lastStart, joined) {
   if (!run) return '';
   const began = runBegan(run);
-  if (lastStart && began && began + 5 * 60 * 1000 < lastStart) return '';
-  // A run that joined the pool got its card, whatever Kaggle says about it later.
-  if (joined && began && joined + 60000 >= began) return '';
+  const clock = lastStart || began;
+  if (!clock) return '';
+  // A run that reached the pool got its card. That record is written at the press,
+  // so it only counts when it is at least as new as the clock.
+  if (joined && joined + 60000 >= clock) return '';
+  // A run that began well after the press is someone else's (started on Kaggle
+  // itself) and says nothing about this press either way.
+  if (lastStart && began && began > lastStart + 5 * 60 * 1000) return '';
   const said = failure || run.failure || '';
-  if (/complete|success|finish/.test(run.state || '')) return '';
-  if (/error|fail|cancel/.test(run.state || '')) {
+  const state = run.state || '';
+  if (/complete|success|finish/.test(state)) return '';
+  if (/error|fail|cancel/.test(state)) {
     return said || 'the run ended before a GPU was allocated';
   }
   // Accepted, then queued with no card: Kaggle's shape for a week whose hours are
   // gone. A queued version holds nothing, so replacing it costs no card.
-  if (run.state === 'queued' && began && Date.now() - began > GPU_BOOT_WINDOW_MS) {
+  if (state === 'queued' && Date.now() - clock > GPU_BOOT_WINDOW_MS) {
     return said || 'the run stayed queued with no GPU for over '
       + Math.round(GPU_BOOT_WINDOW_MS / 60000) + ' minutes';
   }

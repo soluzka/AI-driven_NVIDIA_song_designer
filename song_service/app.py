@@ -1299,16 +1299,30 @@ def _device_allowed():
     return bool(supplied) and secrets.compare_digest(supplied, _device_key())
 
 
+# Cloudflare stamps every request it carries, and overwrites these if a client
+# sends its own, so their presence means the request came down the tunnel. It
+# matters because cloudflared reaches this service over loopback: remote_addr is
+# 127.0.0.1 for a stranger on the tunnel exactly as it is for this machine, so
+# loopback alone cannot tell them apart.
+TUNNEL_HEADERS = ('cf-connecting-ip', 'cf-ray', 'cf-visitor',
+                  'x-forwarded-for', 'x-forwarded-proto')
+
+
+def _came_through_tunnel():
+    return any(request.headers.get(name) for name in TUNNEL_HEADERS)
+
+
 @app.route('/api/device/key')
 def api_device_key():
-    """The device key, to this machine only.
+    """The device key, to this machine only - never down the tunnel.
 
-    A remote caller that could read it would undo the check, so a request that did
-    not arrive over loopback is refused. The page on the PC reads it here and keeps
-    it; another device is paired by pasting it.
+    Handing it to anyone who asked would undo the gate it protects, so a request
+    that arrived through Cloudflare is refused even though it reaches the service
+    over loopback. The page on the PC reads it here and keeps it; another device
+    is paired by pasting it in.
     """
     remote = (request.remote_addr or '').replace('::ffff:', '')
-    if remote not in ('127.0.0.1', '::1'):
+    if remote not in ('127.0.0.1', '::1') or _came_through_tunnel():
         return jsonify({'error': 'the device key is only handed to this machine'}), 403
     return jsonify({'key': _device_key()})
 

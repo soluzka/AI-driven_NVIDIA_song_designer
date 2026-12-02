@@ -423,6 +423,11 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     + 'except Exception as _exc:\n'
     + "    print('cpu_offload: left at its default (' + str(_exc) + ')', flush=True)\n"
     + "print('offline boot:', script, flush=True)",
+    // Streaming the layers from RAM is the only configuration that has warmed fast on
+    // this model (51s on an 8 GB desktop card); holding the whole stack on a 14.6 GB T4
+    // spent seven minutes and never finished, twice.
+    "os.environ['ACE_CPU_OFFLOAD'] = '1'\n",
+    "print('cpu_offload: on (layers stream from RAM)', flush=True)\n",
     'if not os.path.isfile(script):',
     "    print('the code dataset is not mounted under /kaggle/input', flush=True)",
     "    print('attach " + codeDataset + " and " + weightsDataset + " to this kernel', flush=True)",

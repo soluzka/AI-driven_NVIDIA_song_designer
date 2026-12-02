@@ -214,6 +214,12 @@ Say 'next:'
 Say "  powershell -ExecutionPolicy Bypass -File tools\kaggle_pack.ps1 -Packages -Weights -Create"
 
 if ($Create) {
+    # Windows PowerShell turns a native program's stderr into a terminating error
+    # while $ErrorActionPreference is 'Stop'. The Kaggle CLI writes its progress to
+    # stderr, so the packer died right after the first uv call - nothing was
+    # uploaded, and `| tee` returned tee's 0 so the wrapper saw success. Every step
+    # here reads $LASTEXITCODE itself, so 'Continue' loses no failure.
+    $ErrorActionPreference = 'Continue'
     if (-not $Owner) { throw 'no Kaggle owner handle: run tools\set_kaggle.ps1 first' }
     $cred = Get-Content (Join-Path $Root 'build\kaggle.json') -Raw | ConvertFrom-Json
     $env:KAGGLE_USERNAME = $cred.username

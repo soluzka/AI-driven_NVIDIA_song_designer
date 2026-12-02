@@ -681,13 +681,13 @@ else:
 
 # --- the warm ---------------------------------------------------------------
 # The wait ends when the model is loaded, when the service says the warm failed, or
-# after WARM_LIMIT_MIN, which SONG_WARM_LIMIT_MIN can move. A warm that has not finished
-# in ten minutes is stuck, not slow: the same checkpoint loads in under a minute on a
-# local card, and the twenty-four minute limit this replaces let a stuck one hold the
-# card - and the week's hours - for most of the session while the site said "warming".
-# When this runs out the service is stopped and the run ends, so the GPU goes back
-# instead of warming at nothing.
-WARM_LIMIT_MIN = int(float(os.environ.get('SONG_WARM_LIMIT_MIN') or 10))
+# after WARM_LIMIT_MIN, which SONG_WARM_LIMIT_MIN can move. A warm that has not
+# finished in three minutes is stuck, not slow: the same checkpoint loads in under a
+# minute on a local card, and the limits this replaces (twenty-four minutes, then ten)
+# let a stuck one hold the card - and the week's hours - for most of the session
+# while the site said "warming". When this runs out the service is stopped and the
+# run ends, so the GPU goes back instead of warming at nothing.
+WARM_LIMIT_MIN = int(float(os.environ.get('SONG_WARM_LIMIT_MIN') or 3))
 health = ''
 state = {}
 for attempt in range(WARM_LIMIT_MIN * 12):
@@ -746,7 +746,7 @@ if not state.get('loaded'):
         raise SystemExit(4)
     elif state.get('warming'):
         say('the model was still warming after %d minutes, which is a stuck warm and not a '
-            'slow one, so this run stops instead of holding the card. End of song.log:'
+            'slow one, so this run stops and the card goes back. End of song.log:'
             % WARM_LIMIT_MIN)
         try:
             say(open(os.path.join(WORK, 'song.log')).read()[-2500:])

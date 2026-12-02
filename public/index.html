@@ -5622,10 +5622,27 @@
                 const cooldown = started
                     ? Math.max(0, Math.round((started + 30 * 60000 - Date.now()) / 60000)) : 0;
                 const runState = String((info.status && info.status.state) || '').toLowerCase();
+                const hours = info.quota && typeof info.quota.hoursLeft === 'number'
+                    ? ' · ' + info.quota.hoursLeft + ' of ' + info.quota.hoursTotal
+                        + ' GPU hours left this week'
+                    : '';
+                // A run waiting for a card is not a boot in progress. Kaggle has not
+                // given it a machine, and saying "last ran <date>" here read as though
+                // nothing had been started; the hours are printed beside it because
+                // the wait is Kaggle's capacity, not this account's allowance.
+                if (runState === 'queued' && started) {
+                    const waited = Math.max(1, Math.round((Date.now() - started) / 60000));
+                    box.textContent = 'Kaggle: account connected · queued ' + waited + ' min,'
+                        + ' no GPU assigned yet - that is Kaggle\'s queue, not the weekly hours'
+                        + hours
+                        + '. The free-GPU notebook above starts a card without waiting for it.';
+                    return;
+                }
                 box.textContent = 'Kaggle: '
                     + (info.configured ? 'account connected' : 'no account set on this deployment')
                     + ' · kernel last ran ' + lastRun
                     + (runState ? ' (' + runState + ')' : '')
+                    + hours
                     + (cooldown ? ' · next start opens in ' + cooldown + ' min' : ' · a start is available now');
             } catch (err) {
                 box.textContent = 'Kaggle: status unavailable ('

@@ -475,6 +475,32 @@ async function kaggleStatus(env, auth) {
   return run;
 }
 
+// The weekly accelerator hours, from the account the kernel runs on. A run held in
+// Kaggle's queue looks identical whether the hours are spent or Kaggle has no card
+// free, and the two want opposite answers from a visitor: one means wait for the
+// weekly reset, the other means wait for capacity or run the notebook elsewhere. The
+// ceilings are read from Kaggle rather than assumed from the length of the wait.
+async function kaggleQuota(auth) {
+  try {
+    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/quota',
+      { headers: { authorization: auth.header } });
+    if (!answer.ok) return null;
+    const body = await answer.json();
+    const gpu = body.gpuQuota || {};
+    const seconds = (value) => Number(value && value.seconds) || 0;
+    const total = seconds(gpu.totalTimeAllowed);
+    if (!total) return null;
+    const hours = (value) => Math.round(value / 360) / 10;
+    return {
+      hoursLeft: hours(Math.max(0, total - seconds(gpu.timeUsed))),
+      hoursTotal: hours(total),
+      resetsAt: String(body.quotaRefreshTime || ''),
+    };
+  } catch (err) {
+    return null;
+  }
+}
+
 // The reason a run ended, in Kaggle's words. The status answer names the state but
 // not always the cause, and the cause is what a visitor needs, so the kernel's own
 // log is read when the failure text is empty.
@@ -595,6 +621,7 @@ async function startGpu(request, env, url) {
   };
   const state = async () => {
     const seen = await readRun();
+    const quota = auth ? await kaggleQuota(auth) : null;
     const body = {
       lastStart: seen.lastStart,
       // The resolved reason, so a caller reads one field whether Kaggle put it in
@@ -603,6 +630,7 @@ async function startGpu(request, env, url) {
       configured: Boolean(auth),
       refused: Boolean(seen.refused),
     };
+    if (quota) body.quota = quota;
     if (seen.refused) body.error = seen.refused;
     return body;
   };

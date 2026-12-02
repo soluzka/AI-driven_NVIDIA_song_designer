@@ -90,6 +90,14 @@ $args = @($Root, $repoCopy, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1',
 & robocopy @args | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed with $LASTEXITCODE" }
 
+# A file named nul (or con, prn, aux) can appear from a redirected command in a shell
+# that does not special-case the device. Kaggle's uploader then calls relpath on it and
+# dies with "path is on mount '\\\\.\\nul'", failing the whole upload after the copy.
+foreach ($reserved in 'nul', 'con', 'prn', 'aux') {
+    $stray = Join-Path $repoCopy $reserved
+    try { [System.IO.File]::Delete("\\?\$stray") } catch { }
+}
+
 # --- ACE-Step source --------------------------------------------------------
 $aceDir = Join-Path $codeDir 'ace-step'
 if (-not (Test-Path (Join-Path $aceDir 'acestep'))) {

@@ -89,6 +89,17 @@ def run(command, cwd=None, quiet=False):
     )
 
 
+def pip_install(specs):
+    """pip with its reason on screen. -q keeps a good install quiet, but it also
+    swallowed the reason a run died here (pins that cannot be satisfied together),
+    so a failure prints pip's own words before it stops the cell."""
+    result = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q'] + specs,
+                            capture_output=True, text=True)
+    if result.returncode:
+        say('pip failed:', (result.stderr or result.stdout or '').strip()[-4000:])
+        raise SystemExit(result.returncode)
+
+
 say('cell is running. python', sys.version.split()[0])
 say('this line appearing means the runtime is attached and code is executing')
 
@@ -140,7 +151,6 @@ except Exception:
     pass
 
 say('3/5 the packages (3-6 minutes; pip prints nothing until it finishes) ...')
-pip = [sys.executable, '-m', 'pip', 'install', '-q']
 # The list is the repository's own song_service/requirements.txt, the one the Windows
 # installer uses, so it carries every package ACE-Step imports (loguru, cutlet,
 # fugashi, num2words, pypinyin, hangul-romanize, peft, accelerate, diffusers, ...)
@@ -157,7 +167,7 @@ for line in open(os.path.join(SERVICE, 'requirements.txt')):
         specs.append(line)
 # ACE-Step's metadata pins transformers==4.50.0 against the 4.57.6 the lyric model
 # needs, so its code is installed without its dependency list.
-run(pip + specs + ['--no-deps', 'git+https://github.com/ace-step/ACE-Step.git'])
+pip_install(specs + ['--no-deps', 'git+https://github.com/ace-step/ACE-Step.git'])
 
 # The voice (chatterbox) is part of the work this card does: the song service calls
 # it over loopback on 8095, exactly as the Windows install runs it, so the public
@@ -169,7 +179,7 @@ say('  the voice (chatterbox) ...')
 voice_specs = [line.split('#')[0].strip()
                for line in open(os.path.join(REPO, 'voice_service', 'requirements-shared.txt'))
                if line.split('#')[0].strip()]
-run(pip + ['--no-deps'] + voice_specs)
+pip_install(['--no-deps'] + voice_specs)
 
 say('4/5 checking the imports ...')
 try:

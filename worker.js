@@ -433,6 +433,8 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     "    print('attach " + codeDataset + " and " + weightsDataset + " to this kernel', flush=True)",
     '    sys.exit(2)',
     'sys.path.insert(0, CODE)',
+    "os.environ['ACE_CPU_OFFLOAD'] = '1'\n",
+    "print('cpu_offload: on (layers stream from RAM)', flush=True)\n",
     "runpy.run_path(script, run_name='__main__')",
     '',
   ].join('\n');

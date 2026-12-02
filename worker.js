@@ -401,6 +401,17 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     // disk slower than a desktop card - the copy itself now takes 32s - so the limit
     // leaves room for that and still ends a run that is stuck rather than warming.
     "os.environ.setdefault('SONG_WARM_LIMIT_MIN', " + JSON.stringify(process.env.SONG_WARM_LIMIT_MIN || '8') + '"),',
+    // ACE-Step's own dtype branch only knows bfloat16 and float32: everything else
+    // becomes float32, and a 3.5B transformer in float32 is 14 GB - the whole card on
+    // a T4, which is why it warmed for minutes and never loaded there. This is the
+    // one thing that overrides that branch.
+    'try:',
+    '    import torch as _torch2',
+    '    if _torch2.cuda.is_available() and _torch2.cuda.get_device_capability(0)[0] < 8:',
+    "        os.environ['ACE_PIPELINE_DTYPE'] = 'float16'",
+    "        print('pipeline dtype: float16 (this card has no bfloat16)', flush=True)",
+    'except Exception as _exc2:',
+    "    print('pipeline dtype: left at its default (' + str(_exc2) + ')', flush=True)",
     '# cpu_offload streams a 7 GB transformer through the CPU one layer at a time, which\n'
     + '# is what turned a warm on a 15 GB T4 into ten minutes of "warming". Only a card\n'
     + '# that cannot hold the model needs it, so it is switched off when the card can.\n'

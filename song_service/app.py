@@ -267,6 +267,13 @@ def _load_pipeline():
 
         import_transformers()
         from acestep.pipeline_ace_step import ACEStepPipeline
+
+        # ACE-Step's own dtype branch only knows bfloat16 and float32: everything else
+        # becomes float32, and the 3.5B transformer in float32 is 14 GB - the whole
+        # card on a T4, which is why the warm sat there for minutes and never loaded.
+        # ACE_PIPELINE_DTYPE is the one setting that overrides that branch.
+        os.environ['ACE_PIPELINE_DTYPE'] = _effective_dtype()
+
         _pipeline = ACEStepPipeline(
             checkpoint_dir=CHECKPOINT,
             dtype=_effective_dtype(),

@@ -681,10 +681,13 @@ else:
 
 # --- the warm ---------------------------------------------------------------
 # The wait ends when the model is loaded, when the service says the warm failed, or
-# after WARM_LIMIT_MIN. A T4 needs ten minutes for this model, but a warm that has not
-# finished in twenty-four is stuck, and a stuck one used to hold the card - and the
-# week's hours - for the whole twelve-hour session. The log is printed meanwhile.
-WARM_LIMIT_MIN = 24
+# after WARM_LIMIT_MIN, which SONG_WARM_LIMIT_MIN can move. A warm that has not finished
+# in ten minutes is stuck, not slow: the same checkpoint loads in under a minute on a
+# local card, and the twenty-four minute limit this replaces let a stuck one hold the
+# card - and the week's hours - for most of the session while the site said "warming".
+# When this runs out the service is stopped and the run ends, so the GPU goes back
+# instead of warming at nothing.
+WARM_LIMIT_MIN = int(float(os.environ.get('SONG_WARM_LIMIT_MIN') or 10))
 health = ''
 state = {}
 for attempt in range(WARM_LIMIT_MIN * 12):
@@ -742,8 +745,9 @@ if not state.get('loaded'):
         say('stopping this run: the GPU would be held by a machine that cannot render')
         raise SystemExit(4)
     elif state.get('warming'):
-        say('the model was still warming after %d minutes, so this run stops instead of '
-            'holding the card for the session. End of song.log:' % WARM_LIMIT_MIN)
+        say('the model was still warming after %d minutes, which is a stuck warm and not a '
+            'slow one, so this run stops instead of holding the card. End of song.log:'
+            % WARM_LIMIT_MIN)
         try:
             say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
         except OSError:

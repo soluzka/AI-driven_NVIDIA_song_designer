@@ -928,8 +928,12 @@ def _warm_lyrics():
 
 
 # No thread at all on a host without the model: a warm-up there can only fail, and
-# it would fail inside a thread where nothing is listening for it.
-if _model_installed():
+# it would fail inside a thread where nothing is listening for it. SONG_WARM_LYRICS=0
+# leaves it to the first lyric request instead: the lyricist is a 1.5B model and it
+# competes for the same cores the 3.5B song model is being loaded on, which on a four
+# vCPU kernel is most of why a warm that takes 51s on a desktop crawled for minutes.
+if (_model_installed()
+        and os.environ.get('SONG_WARM_LYRICS', '1') not in ('0', '', 'false', 'False')):
     threading.Thread(target=_warm_lyrics, daemon=True).start()
 
 

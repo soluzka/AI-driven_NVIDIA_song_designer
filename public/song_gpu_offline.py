@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 WORK = '/kaggle/working' if os.path.isdir('/kaggle/working') else '.'
@@ -641,6 +642,10 @@ except Exception as exc:
 try:
     with urllib.request.urlopen('https://api.trycloudflare.com', timeout=10) as answer:
         say('api.trycloudflare.com answered with', answer.status)
+except urllib.error.HTTPError as exc:
+    # An HTTP error still proves DNS and TLS work: the endpoint answers a GET with 405.
+    # Printing that as "not reachable" made every healthy boot look broken.
+    say('api.trycloudflare.com answered with', exc.code)
 except Exception as exc:
     say('api.trycloudflare.com is not reachable from this kernel:', exc)
 

@@ -378,8 +378,24 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
   return [
     'import os, runpy, sys',
     '',
-    "CODE = '/kaggle/input/" + codeDataset.split('/')[1] + "/repo'",
-    'script = os.path.join(CODE, \'public\', \'song_gpu_offline.py\')',
+    // The code dataset sits at /kaggle/input/<slug> on older kernels and at
+    // /kaggle/input/datasets/<owner>/<slug> on the ones Kaggle hands out now, so the
+    // boot script is looked up instead of assumed. A run that guessed the old path
+    // died in twenty seconds saying the dataset was not mounted.
+    'CODE = None',
+    'for _base in (',
+    "        '/kaggle/input/" + codeDataset.split('/')[1] + "',",
+    "        '/kaggle/input/datasets/" + codeDataset + "'):",
+    "    if os.path.isfile(os.path.join(_base, 'public', 'song_gpu_offline.py')):",
+    '        CODE = _base',
+    '        break',
+    'if CODE is None:',
+    "    for _root, _dirs, _files in os.walk('/kaggle/input'):",
+    "        if 'song_gpu_offline.py' in _files and os.path.basename(_root) == 'public':",
+    '            CODE = os.path.dirname(_root)',
+    '            break',
+    "script = os.path.join(CODE or '', 'public', 'song_gpu_offline.py')",
+    "os.environ.setdefault('SONG_CODE', CODE or '')",
     'os.environ[\'SONG_JOIN_KEY\'] = ' + JSON.stringify(joinKey || ''),
     '# cpu_offload streams a 7 GB transformer through the CPU one layer at a time, which\n'
     + '# is what turned a warm on a 15 GB T4 into ten minutes of "warming". Only a card\n'
@@ -393,7 +409,7 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     + "    print('cpu_offload: left at its default (' + str(_exc) + ')', flush=True)\n"
     + "print('offline boot:', script, flush=True)",
     'if not os.path.isfile(script):',
-    "    print('the code dataset is not mounted at', CODE, flush=True)",
+    "    print('the code dataset is not mounted under /kaggle/input', flush=True)",
     "    print('attach " + codeDataset + " and " + weightsDataset + " to this kernel', flush=True)",
     '    sys.exit(2)',
     'sys.path.insert(0, CODE)',

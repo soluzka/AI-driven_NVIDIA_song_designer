@@ -149,38 +149,42 @@ def health_summary(state):
 
 
 def mount(name, root='/kaggle/input'):
-    """The first mounted path that ends with this name, or ''. The root is a parameter
-    so the search can be exercised against a folder that is not a Kaggle mount."""
-    try:
-        for entry in sorted(os.listdir(root)):
-            for inner in (entry, os.path.join(entry, entry.replace('-', '_'))):
-                candidate = os.path.join(root, inner)
-                if os.path.isdir(candidate):
-                    for item in sorted(os.listdir(candidate)):
-                        if item.lower() == name.lower():
-                            return os.path.join(candidate, item)
-                    # A kernel source mounts a whole Output one folder deeper than a
-                    # dataset does: the weights are saved as models/ACE-Step-v1-3.5B,
-                    # so they arrive at /kaggle/input/<kernel-slug>/models/<name>.
-                    try:
-                        subs = sorted(os.listdir(candidate))
-                    except OSError:
-                        subs = []
-                    for sub in subs:
-                        deeper = os.path.join(candidate, sub)
-                        if not os.path.isdir(deeper):
-                            continue
-                        try:
-                            inner_files = sorted(os.listdir(deeper))
-                        except OSError:
-                            continue
-                        for item in inner_files:
-                            if item.lower() == name.lower():
-                                return os.path.join(deeper, item)
-    except OSError:
-        pass
+    """The first mounted path with this name, or ''. The root is a parameter so the
+    search can be exercised against a folder that is not a Kaggle mount.
+
+    The layout is not fixed: datasets sit at /kaggle/input/<slug> on older kernels and
+    at /kaggle/input/datasets/<owner>/<slug> on the ones Kaggle hands out now. A run
+    that assumed the first one died twenty seconds in saying nothing was mounted, so
+    the search walks down four levels instead of guessing. A kernel source is deeper
+    still - the weights are saved as models/<name> - which is why it is not shallow.
+    """
+    target = name.lower()
+    queue = [(root, 0)]
+    while queue:
+        folder, level = queue.pop(0)
+        try:
+            entries = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for entry in entries:
+            path = os.path.join(folder, entry)
+            if not os.path.isdir(path):
+                continue
+            if entry.lower() == target:
+                return path
+            if level < 3:
+                queue.append((path, level + 1))
     direct = os.path.join(root, name)
     return direct if os.path.exists(direct) else ''
+
+
+def dataset_root(slug, root='/kaggle/input'):
+    """The folder this dataset is mounted at, on either layout, or ''."""
+    for candidate in (os.path.join(root, slug),
+                      os.path.join(root, 'datasets', *slug.split('/'))):
+        if os.path.isdir(candidate):
+            return candidate
+    return ''
 
 
 def free_gb(path):
@@ -244,8 +248,8 @@ CODE = os.environ.get('SONG_CODE') or mount('repo')
 if not CODE or not os.path.isdir(CODE):
     # The dataset may be mounted as zips instead of directories, which is what the
     # first real run hit: the mount existed, repo/ inside it did not.
-    code_mount = os.path.join('/kaggle/input', 'song-gpu-code')
-    if os.path.isdir(code_mount):
+    code_mount = dataset_root('song-gpu-code')
+    if code_mount:
         packed = unzip_all(code_mount, os.path.join(WORK, 'pack'))
         candidate = os.path.join(packed, 'repo')
         if os.path.isdir(candidate):
@@ -316,7 +320,7 @@ say('ACE_REPO for the services:', ace)
 say('PYTHONPATH for the services:', os.environ['PYTHONPATH'])
 
 # --- the weights ------------------------------------------------------------
-weights_mount = os.path.join('/kaggle/input', 'song-gpu-weights')
+weights_mount = dataset_root('song-gpu-weights')
 weights = mount('ACE-Step-v1-3.5B')
 if not weights and os.path.isdir(weights_mount):
     # Zipped weights are extracted here too; only the ACE-Step tree is unpacked,

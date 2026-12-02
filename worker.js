@@ -400,7 +400,7 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     // The warm the boot gives up at, in minutes. A T4 loads this 3.5B model from local
     // disk slower than a desktop card - the copy itself now takes 32s - so the limit
     // leaves room for that and still ends a run that is stuck rather than warming.
-    "os.environ.setdefault('SONG_WARM_LIMIT_MIN', " + JSON.stringify(process.env.SONG_WARM_LIMIT_MIN || '8') + '),
+    "os.environ.setdefault('SONG_WARM_LIMIT_MIN', " + JSON.stringify(process.env.SONG_WARM_LIMIT_MIN || '8') + '"),',
     '# cpu_offload streams a 7 GB transformer through the CPU one layer at a time, which\n'
     + '# is what turned a warm on a 15 GB T4 into ten minutes of "warming". Only a card\n'
     + '# that cannot hold the model needs it, so it is switched off when the card can.\n'

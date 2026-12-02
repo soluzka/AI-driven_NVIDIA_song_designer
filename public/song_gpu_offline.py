@@ -549,27 +549,80 @@ except OSError:
     os.chmod(local_binary, 0o755)
     binary = local_binary
 tunnel_log = os.path.join(WORK, 'tunnel.log')
-open(tunnel_log, 'w').close()
-with open(tunnel_log, 'w') as handle:
-    subprocess.Popen([binary, 'tunnel', '--no-autoupdate', '--url',
-                      'http://127.0.0.1:%d' % PORT],
-                     stdout=handle, stderr=subprocess.STDOUT)
 
-url = ''
-for _ in range(40):
-    time.sleep(3)
+
+def tunnel_tail(limit=2000):
+    """The end of cloudflared's log: the only account of why it stopped."""
     try:
-        found = re.findall(r'https://[a-z0-9-]+[.]trycloudflare[.]com', open(tunnel_log).read())
-    except OSError:
-        found = []
-    if found:
-        url = found[-1]
+        return open(tunnel_log).read()[-limit:]
+    except OSError as exc:
+        return 'no tunnel log at all: %s' % exc
+
+
+def start_tunnel(extra_args):
+    """Starts one cloudflared and waits for its quick-tunnel URL.
+
+    Returns (process, url); url is '' when the process never printed a usable
+    one, and its log is printed then - a run that only says "did not come up"
+    cannot tell a blocked transport from a binary that will not start.
+    """
+    open(tunnel_log, 'w').close()
+    with open(tunnel_log, 'a') as handle:
+        started = subprocess.Popen(
+            [binary, 'tunnel', '--no-autoupdate'] + list(extra_args) +
+            ['--url', 'http://127.0.0.1:%d' % PORT],
+            stdout=handle, stderr=subprocess.STDOUT)
+    url = ''
+    for _ in range(40):
+        time.sleep(3)
         try:
-            with urllib.request.urlopen(url + '/health', timeout=8) as answer:
-                if answer.status == 200:
-                    break
-        except Exception:
-            url = ''
+            found = re.findall(r'https://[a-z0-9-]+[.]trycloudflare[.]com',
+                               open(tunnel_log).read())
+        except OSError:
+            found = []
+        if found:
+            url = found[-1]
+            try:
+                with urllib.request.urlopen(url + '/health', timeout=8) as answer:
+                    if answer.status == 200:
+                        break
+            except Exception:
+                url = ''
+        # A process that has already ended will never print the address: waiting
+        # the remaining two minutes only delays the same answer.
+        if started.poll() is not None:
+            break
+    if url:
+        return started, url
+    say('  cloudflared ended with', started.poll(), 'and its last lines were:')
+    say(tunnel_tail())
+    if started.poll() is None:
+        started.kill()
+    return started, ''
+
+
+# The quick tunnel's default transport is QUIC on UDP 7844. A container that
+# only lets HTTPS out never gets that through, and cloudflared then retries
+# quietly until this loop gives up, so HTTP/2 over 443 is tried as the fallback.
+try:
+    version = subprocess.run([binary, '--version'], capture_output=True, text=True,
+                             timeout=30)
+    say('cloudflared:', ((version.stdout or '') + (version.stderr or '')).strip())
+except Exception as exc:
+    say('cloudflared would not even print its version:', exc)
+try:
+    with urllib.request.urlopen('https://api.trycloudflare.com', timeout=10) as answer:
+        say('api.trycloudflare.com answered with', answer.status)
+except Exception as exc:
+    say('api.trycloudflare.com is not reachable from this kernel:', exc)
+
+tunnel = None
+url = ''
+for extra_args in [(), ('--protocol', 'http2')]:
+    say('starting the tunnel over HTTP/2 ...' if extra_args else 'starting the tunnel ...')
+    tunnel, url = start_tunnel(extra_args)
+    if url:
+        break
 if not url:
     say('the tunnel did not come up; the service is still running on', PORT)
     raise SystemExit(3)

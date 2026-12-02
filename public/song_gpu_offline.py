@@ -356,6 +356,48 @@ if not weights and NETWORK:
 if not weights:
     raise SystemExit('no ACE-Step weights: attach the weights dataset to this kernel, '
                      'or run it in one that has the internet')
+# --- one sequential read of the weights -------------------------------------
+# The pipeline mmaps the checkpoint where it sits, and /kaggle/input is a network
+# mount: thousands of small random reads through it are what made a warm run past ten
+# minutes on a T4 while the same model loads in under a minute from a local disk. One
+# ordered pass over the files costs a single sequential read and leaves the load
+# reading at local speed. Skipped when the working disk cannot hold a second copy.
+if weights.startswith('/kaggle/input/'):
+    needed = sum(os.path.getsize(os.path.join(root, name))
+                 for root, _, names in os.walk(weights) for name in names) / 1024 ** 3
+    room = free_gb(WORK)
+    local_weights = os.path.join(WORK, 'models', os.path.basename(weights.rstrip('/')))
+    if room < needed + 2:
+        say('weights: %.1f GB free in %s, not enough for a %.1f GB local copy; '
+            'reading them from the mount' % (room, WORK, needed))
+    else:
+        say('weights: copying %.1f GB to %s so the model loads from local disk ...'
+            % (needed, local_weights))
+        began = time.time()
+        moved = 0
+        reported = 0
+        for root, _, names in os.walk(weights):
+            for name in sorted(names):
+                source = os.path.join(root, name)
+                target = os.path.join(local_weights, os.path.relpath(source, weights))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if (os.path.isfile(target)
+                        and os.path.getsize(target) == os.path.getsize(source)):
+                    moved += os.path.getsize(source)
+                    continue
+                with open(source, 'rb') as reader, open(target, 'wb') as writer:
+                    while True:
+                        chunk = reader.read(16 * 1024 * 1024)
+                        if not chunk:
+                            break
+                        writer.write(chunk)
+                        moved += len(chunk)
+                        if moved - reported >= 1024 ** 3:
+                            reported = moved
+                            say('  copied %.1f of %.1f GB (%.0fs)'
+                                % (moved / 1024 ** 3, needed, time.time() - began))
+        say('weights: local copy finished in %.0fs' % (time.time() - began))
+        weights = local_weights
 # --- keep the weights where Kaggle can save them ----------------------------
 # /kaggle/working is the only directory a run writes back as its Output, and an
 # Output dataset is the one way the weights survive a session without uploading them
@@ -397,9 +439,14 @@ os.environ.update(SONG_PORT=str(PORT), SONG_HOST='0.0.0.0', SONG_WARM='1')
 log = open(os.path.join(WORK, 'song.log'), 'w')
 proc = subprocess.Popen([sys.executable, 'app.py', '--role', 'song'], cwd=SERVICE,
                         stdout=log, stderr=subprocess.STDOUT)
+# No three-minute ceiling here. A T4 can take ten minutes to put this model on the
+# card, and the boot used to stop waiting at three and hand the pool a machine that
+# was still warming - which is a card that answers /health and renders nothing. The
+# wait ends when the model is loaded, when the service says the warm failed, or when
+# the session is nearly over; the log is printed meanwhile so the wait is readable.
 health = ''
 state = {}
-for attempt in range(36):
+for attempt in range(720):
     answered = False
     try:
         with urllib.request.urlopen('http://127.0.0.1:%d/health' % PORT, timeout=5) as answer:
@@ -421,9 +468,19 @@ for attempt in range(36):
             str(attempt * 5) + 's')
         if answered:
             say('   ', health_summary(state))
+            # Once a minute, what the service itself last said: a warm that runs long
+            # with no line of its own is the case this boot could not see before.
+            if attempt % 60 == 0:
+                try:
+                    tail = open(os.path.join(WORK, 'song.log')).read()[-800:]
+                    lines = [line for line in tail.splitlines() if line.strip()]
+                    if lines:
+                        say('    song.log:', lines[-1][:300])
+                except OSError:
+                    pass
     time.sleep(5)
 if not health:
-    say('the service did not answer within 3 minutes. End of song.log:')
+    say('the service did not answer. End of song.log:')
     try:
         say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
     except OSError:

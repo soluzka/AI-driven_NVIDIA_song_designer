@@ -19,6 +19,7 @@ The kernel text the site pushes is a dozen lines that find this file and run it,
 the pushed code never changes when this one does.
 """
 
+import concurrent.futures
 import json
 import os
 import re
@@ -364,9 +365,9 @@ if not weights:
 # The pipeline mmaps the checkpoint where it sits, and /kaggle/input is a network
 # mount: thousands of small random reads through it are what made a warm run past ten
 # minutes on a T4 while the same model loads in under a minute from a local disk. One
-# ordered pass over the files costs a single sequential read and leaves the load
-# reading at local speed. The copy goes to the scratch disk, which is not saved: the
-# same pass into /kaggle/working would put 7 GB into every session's Output.
+# pass over the files leaves the load reading at local speed. The copy goes to the
+# scratch disk, which is not saved: the same pass into /kaggle/working would put 7 GB
+# into every session's Output.
 if weights.startswith('/kaggle/input/'):
     needed = sum(os.path.getsize(os.path.join(root, name))
                  for root, _, names in os.walk(weights) for name in names) / 1024 ** 3
@@ -383,28 +384,40 @@ if weights.startswith('/kaggle/input/'):
         say('weights: copying %.1f GB to %s so the model loads from local disk '
             '(scratch, not saved as Output)' % (needed, local_weights))
         began = time.time()
-        moved = 0
-        reported = 0
+        pairs = []
         for root, _, names in os.walk(weights):
             for name in sorted(names):
                 source = os.path.join(root, name)
-                target = os.path.join(local_weights, os.path.relpath(source, weights))
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                if (os.path.isfile(target)
-                        and os.path.getsize(target) == os.path.getsize(source)):
-                    moved += os.path.getsize(source)
-                    continue
-                with open(source, 'rb') as reader, open(target, 'wb') as writer:
-                    while True:
-                        chunk = reader.read(16 * 1024 * 1024)
-                        if not chunk:
-                            break
-                        writer.write(chunk)
-                        moved += len(chunk)
-                        if moved - reported >= 1024 ** 3:
-                            reported = moved
-                            say('  copied %.1f of %.1f GB (%.0fs)'
-                                % (moved / 1024 ** 3, needed, time.time() - began))
+                pairs.append((source, os.path.join(
+                    local_weights, os.path.relpath(source, weights))))
+        moved = 0
+        reported = 0
+
+        def copy_one(pair):
+            source, target = pair
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if (os.path.isfile(target)
+                    and os.path.getsize(target) == os.path.getsize(source)):
+                return 0
+            with open(source, 'rb') as reader, open(target, 'wb') as writer:
+                while True:
+                    chunk = reader.read(16 * 1024 * 1024)
+                    if not chunk:
+                        break
+                    writer.write(chunk)
+            return os.path.getsize(source)
+
+        # Four streams, not one: the mount is a network filesystem, and a single
+        # sequential reader leaves most of its throughput unused. The files are
+        # independent, so the copy takes a fraction of the minutes a file-at-a-time
+        # pass cost before the model could even start loading.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
+            for size in workers.map(copy_one, pairs):
+                moved += size
+                if moved - reported >= 1024 ** 3:
+                    reported = moved
+                    say('  copied %.1f of %.1f GB (%.0fs)'
+                        % (moved / 1024 ** 3, needed, time.time() - began))
         say('weights: local copy finished in %.0fs' % (time.time() - began))
         weights = local_weights
 # --- keep the weights where Kaggle can save them ----------------------------
@@ -448,80 +461,20 @@ os.environ.update(SONG_PORT=str(PORT), SONG_HOST='0.0.0.0', SONG_WARM='1')
 log = open(os.path.join(WORK, 'song.log'), 'w')
 proc = subprocess.Popen([sys.executable, 'app.py', '--role', 'song'], cwd=SERVICE,
                         stdout=log, stderr=subprocess.STDOUT)
-# The wait ends when the model is loaded, when the service says the warm failed, or
-# after WARM_LIMIT_MIN. A T4 needs ten minutes for this model, but a warm that has not
-# finished in twenty-four is stuck, and a stuck one used to hold the card - and the
-# week's hours - for the whole twelve-hour session. The log is printed meanwhile.
-WARM_LIMIT_MIN = 24
-health = ''
-state = {}
-for attempt in range(WARM_LIMIT_MIN * 12):
-    answered = False
+# The tunnel and the pool come before the warm now: a card that only joined after the
+# model loaded was invisible in the site for the first ten minutes, which looks exactly
+# like a card that never started. /health answers while the model is still warming, so
+# this only waits for the service to bind; the warm is watched after the pool has the
+# address and can watch it too.
+for _ in range(60):
     try:
         with urllib.request.urlopen('http://127.0.0.1:%d/health' % PORT, timeout=5) as answer:
-            health = answer.read().decode()
-        answered = True
-    except Exception:
-        pass
-    try:
-        state = json.loads(health) if health.strip().startswith('{') else {}
-    except ValueError:
-        state = {}
-    # /health answers while the model is still warming, so the first reply proves the
-    # service is up and nothing more: stay in the loop until "loaded" is true, or the
-    # service stops claiming it is warming, or the wait above runs out.
-    if answered and (state.get('loaded') or not state.get('warming')):
+            answer.read()
         break
-    if attempt and attempt % 6 == 0:
-        say('  waiting for', 'the model to load' if answered else '/health', '...',
-            str(attempt * 5) + 's')
-        if answered:
-            say('   ', health_summary(state))
-            # Once a minute, what the service itself last said: a warm that runs long
-            # with no line of its own is the case this boot could not see before.
-            if attempt % 60 == 0:
-                try:
-                    tail = open(os.path.join(WORK, 'song.log')).read()[-800:]
-                    lines = [line for line in tail.splitlines() if line.strip()]
-                    if lines:
-                        say('    song.log:', lines[-1][:300])
-                except OSError:
-                    pass
-    time.sleep(5)
-if not health:
-    say('the service did not answer. End of song.log:')
-    try:
-        say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
-    except OSError:
-        pass
-    raise SystemExit(2)
-say('service:', health_summary(state))
-if not state.get('loaded'):
-    if state.get('warm_failed'):
-        say('the model failed to load, so a song would not render. End of song.log:')
-        try:
-            say(open(os.path.join(WORK, 'song.log')).read()[-2000:])
-        except OSError:
-            pass
-        # A machine that cannot load is not a pool machine. Staying alive holds the
-        # card for twelve hours and spends the week's quota on nothing, so the run
-        # ends here - which is also what saves this version's output.
-        proc.terminate()
-        say('stopping this run: the GPU would be held by a machine that cannot render')
-        raise SystemExit(4)
-    elif state.get('warming'):
-        say('the model was still warming after %d minutes, so this run stops instead of '
-            'holding the card for the session. End of song.log:' % WARM_LIMIT_MIN)
-        try:
-            say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
-        except OSError:
-            pass
-        proc.terminate()
-        raise SystemExit(4)
-    else:
-        say('the model is not loaded yet; the first song request will load it (song.log has the warm)')
+    except Exception:
+        time.sleep(5)
 else:
-    say('model loaded on', state.get('gpu') or state.get('device'), '- songs can render now')
+    say('the service did not answer within five minutes; trying the tunnel anyway')
 
 # --- the voice service ------------------------------------------------------
 voice_log = open(os.path.join(WORK, 'voice.log'), 'w')
@@ -725,6 +678,82 @@ else:
         break
     if not reached:
         say('the card never answered through the tunnel, so the pool was not told about it')
+
+# --- the warm ---------------------------------------------------------------
+# The wait ends when the model is loaded, when the service says the warm failed, or
+# after WARM_LIMIT_MIN. A T4 needs ten minutes for this model, but a warm that has not
+# finished in twenty-four is stuck, and a stuck one used to hold the card - and the
+# week's hours - for the whole twelve-hour session. The log is printed meanwhile.
+WARM_LIMIT_MIN = 24
+health = ''
+state = {}
+for attempt in range(WARM_LIMIT_MIN * 12):
+    answered = False
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:%d/health' % PORT, timeout=5) as answer:
+            health = answer.read().decode()
+        answered = True
+    except Exception:
+        pass
+    try:
+        state = json.loads(health) if health.strip().startswith('{') else {}
+    except ValueError:
+        state = {}
+    # /health answers while the model is still warming, so the first reply proves the
+    # service is up and nothing more: stay in the loop until "loaded" is true, or the
+    # service stops claiming it is warming, or the wait above runs out.
+    if answered and (state.get('loaded') or not state.get('warming')):
+        break
+    if attempt and attempt % 6 == 0:
+        say('  waiting for', 'the model to load' if answered else '/health', '...',
+            str(attempt * 5) + 's')
+        if answered:
+            say('   ', health_summary(state))
+            # Once a minute, what the service itself last said: a warm that runs long
+            # with no line of its own is the case this boot could not see before.
+            if attempt % 60 == 0:
+                try:
+                    tail = open(os.path.join(WORK, 'song.log')).read()[-800:]
+                    lines = [line for line in tail.splitlines() if line.strip()]
+                    if lines:
+                        say('    song.log:', lines[-1][:300])
+                except OSError:
+                    pass
+    time.sleep(5)
+if not health:
+    say('the service did not answer. End of song.log:')
+    try:
+        say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
+    except OSError:
+        pass
+    raise SystemExit(2)
+say('service:', health_summary(state))
+if not state.get('loaded'):
+    if state.get('warm_failed'):
+        say('the model failed to load, so a song would not render. End of song.log:')
+        try:
+            say(open(os.path.join(WORK, 'song.log')).read()[-2000:])
+        except OSError:
+            pass
+        # A machine that cannot load is not a pool machine. Staying alive holds the
+        # card for twelve hours and spends the week's quota on nothing, so the run
+        # ends here - which is also what saves this version's output.
+        proc.terminate()
+        say('stopping this run: the GPU would be held by a machine that cannot render')
+        raise SystemExit(4)
+    elif state.get('warming'):
+        say('the model was still warming after %d minutes, so this run stops instead of '
+            'holding the card for the session. End of song.log:' % WARM_LIMIT_MIN)
+        try:
+            say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
+        except OSError:
+            pass
+        proc.terminate()
+        raise SystemExit(4)
+    else:
+        say('the model is not loaded yet; the first song request will load it (song.log has the warm)')
+else:
+    say('model loaded on', state.get('gpu') or state.get('device'), '- songs can render now')
 
 say('ready: the service is on', PORT, 'behind', url)
 # The kernel has to stay alive for the tunnel and the service to keep serving.

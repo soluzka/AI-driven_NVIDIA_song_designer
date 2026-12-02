@@ -361,18 +361,23 @@ if not weights:
 # mount: thousands of small random reads through it are what made a warm run past ten
 # minutes on a T4 while the same model loads in under a minute from a local disk. One
 # ordered pass over the files costs a single sequential read and leaves the load
-# reading at local speed. Skipped when the working disk cannot hold a second copy.
+# reading at local speed. The copy goes to the scratch disk, which is not saved: the
+# same pass into /kaggle/working would put 7 GB into every session's Output.
 if weights.startswith('/kaggle/input/'):
     needed = sum(os.path.getsize(os.path.join(root, name))
                  for root, _, names in os.walk(weights) for name in names) / 1024 ** 3
-    room = free_gb(WORK)
-    local_weights = os.path.join(WORK, 'models', os.path.basename(weights.rstrip('/')))
-    if room < needed + 2:
-        say('weights: %.1f GB free in %s, not enough for a %.1f GB local copy; '
-            'reading them from the mount' % (room, WORK, needed))
+    target_root = scratch_dir(needed + 2)
+    local_weights = os.path.join(target_root, 'weights',
+                                 os.path.basename(weights.rstrip('/')))
+    if target_root == WORK:
+        # Only the Output disk had room. A 7 GB copy there is uploaded as the run's
+        # result and counts against its 20 GB cap, so the mounted tree is read where
+        # it is instead - slower, but the Output stays the size of the code.
+        say('weights: no scratch disk has %.1f GB free; reading them from the mount'
+            % (needed + 2))
     else:
-        say('weights: copying %.1f GB to %s so the model loads from local disk ...'
-            % (needed, local_weights))
+        say('weights: copying %.1f GB to %s so the model loads from local disk '
+            '(scratch, not saved as Output)' % (needed, local_weights))
         began = time.time()
         moved = 0
         reported = 0
@@ -439,14 +444,14 @@ os.environ.update(SONG_PORT=str(PORT), SONG_HOST='0.0.0.0', SONG_WARM='1')
 log = open(os.path.join(WORK, 'song.log'), 'w')
 proc = subprocess.Popen([sys.executable, 'app.py', '--role', 'song'], cwd=SERVICE,
                         stdout=log, stderr=subprocess.STDOUT)
-# No three-minute ceiling here. A T4 can take ten minutes to put this model on the
-# card, and the boot used to stop waiting at three and hand the pool a machine that
-# was still warming - which is a card that answers /health and renders nothing. The
-# wait ends when the model is loaded, when the service says the warm failed, or when
-# the session is nearly over; the log is printed meanwhile so the wait is readable.
+# The wait ends when the model is loaded, when the service says the warm failed, or
+# after WARM_LIMIT_MIN. A T4 needs ten minutes for this model, but a warm that has not
+# finished in twenty-four is stuck, and a stuck one used to hold the card - and the
+# week's hours - for the whole twelve-hour session. The log is printed meanwhile.
+WARM_LIMIT_MIN = 24
 health = ''
 state = {}
-for attempt in range(720):
+for attempt in range(WARM_LIMIT_MIN * 12):
     answered = False
     try:
         with urllib.request.urlopen('http://127.0.0.1:%d/health' % PORT, timeout=5) as answer:
@@ -460,7 +465,7 @@ for attempt in range(720):
         state = {}
     # /health answers while the model is still warming, so the first reply proves the
     # service is up and nothing more: stay in the loop until "loaded" is true, or the
-    # service stops claiming it is warming, or the three minutes are gone.
+    # service stops claiming it is warming, or the wait above runs out.
     if answered and (state.get('loaded') or not state.get('warming')):
         break
     if attempt and attempt % 6 == 0:
@@ -499,6 +504,15 @@ if not state.get('loaded'):
         # ends here - which is also what saves this version's output.
         proc.terminate()
         say('stopping this run: the GPU would be held by a machine that cannot render')
+        raise SystemExit(4)
+    elif state.get('warming'):
+        say('the model was still warming after %d minutes, so this run stops instead of '
+            'holding the card for the session. End of song.log:' % WARM_LIMIT_MIN)
+        try:
+            say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
+        except OSError:
+            pass
+        proc.terminate()
         raise SystemExit(4)
     else:
         say('the model is not loaded yet; the first song request will load it (song.log has the warm)')

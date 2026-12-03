@@ -370,57 +370,65 @@ function kaggleAuth(env) {
 // cell the Colab notebook runs, with the join key written in so the card adds
 // itself to the pool without anybody pasting an address.
 function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
-  // The pushed code is a dozen lines: it can never reach the network, so it runs the
-  // boot script from the mounted dataset instead of carrying one. Everything the
-  // run needs - the repository, the Linux packages, the ACE-Step source, the
-  // cloudflared binary and the weights - arrives as dataset sources, which are
-  // mounted at /kaggle/input without any connection.
+  // The boot exactly as version 16 saved it, which is the version that runs: its
+  // pipeline dtype, its warm limit and its lyrics switch are what that run had, and
+  // rewriting these lines is a different boot. Only the join key is substituted; a
+  // kernel given a different value boots and then gets 403 Forbidden from a join.
   return [
     'import os, runpy, sys',
     '',
-    "CODE = ''",
-    "for _cand in ('/kaggle/input/datasets/" + codeDataset + "/repo',"
-      + " '/kaggle/input/" + codeDataset.split('/')[1] + "/repo',"
-      + " '/kaggle/input/datasets/" + codeDataset + "',"
-      + " '/kaggle/input/" + codeDataset.split('/')[1] + "'):",
-    "    if os.path.isfile(os.path.join(_cand, 'public', 'song_gpu_offline.py')):",
-    "        CODE = _cand",
-    "        break",
-    "# An interactive session mounts the dataset under /kaggle/input/datasets, while a",
-    "# batch run mounts it at /kaggle/input/<slug>. Looking only at the batch layout is",
-    "# what killed the interactive run with SystemExit: 2 before it said anything, so",
-    "# both are tried and then the mount is walked.",
-    "if not CODE:",
+    'CODE = None',
+    'for _base in (',
+    "        '/kaggle/input/song-gpu-code',",
+    "        '/kaggle/input/datasets/bob21savage/song-gpu-code'):",
+    "    if os.path.isfile(os.path.join(_base, 'public', 'song_gpu_offline.py')):",
+    '        CODE = _base',
+    '        break',
+    'if CODE is None:',
     "    for _root, _dirs, _files in os.walk('/kaggle/input'):",
     "        if 'song_gpu_offline.py' in _files and os.path.basename(_root) == 'public':",
-    "            CODE = os.path.dirname(_root)",
-    "            break",
+    '            CODE = os.path.dirname(_root)',
+    '            break',
     "script = os.path.join(CODE or '', 'public', 'song_gpu_offline.py')",
-    'os.environ[\'SONG_JOIN_KEY\'] = ' + JSON.stringify(joinKey || ''),
-    '# cpu_offload streams a 7 GB transformer through the CPU one layer at a time, which\n'
-    + '# is what turned a warm on a 15 GB T4 into ten minutes of "warming". Only a card\n'
-    + '# that cannot hold the model needs it, so it is switched off when the card can.\n'
-    + 'try:\n'
-    + '    import torch as _torch\n'
-    + '    if _torch.cuda.is_available() and _torch.cuda.get_device_properties(0).total_memory >= 12 * 1024 ** 3:\n'
-    + "        os.environ['ACE_CPU_OFFLOAD'] = '0'\n"
-    + "        print('cpu_offload: off (the card holds the model)', flush=True)\n"
-    + 'except Exception as _exc:\n'
-    + "    print('cpu_offload: left at its default (' + str(_exc) + ')', flush=True)\n"
-    + "print('offline boot:', script, flush=True)",
+    "os.environ.setdefault('SONG_CODE', CODE or '')",
+    "os.environ['SONG_JOIN_KEY'] = SONG_JOIN_KEY_HERE",
+    'os.environ.setdefault(\'SONG_WARM_LIMIT_MIN\', "8""),',
+    'try:',
+    '    import torch as _torch2',
+    '    if _torch2.cuda.is_available() and _torch2.cuda.get_device_capability(0)[0] < 8:',
+    "        os.environ['ACE_PIPELINE_DTYPE'] = 'float16'",
+    "        print('pipeline dtype: float16 (this card has no bfloat16)', flush=True)",
+    'except Exception as _exc2:',
+    "    print('pipeline dtype: left at its default (' + str(_exc2) + ')', flush=True)",
+    '# cpu_offload streams a 7 GB transformer through the CPU one layer at a time, which',
+    '# is what turned a warm on a 15 GB T4 into ten minutes of "warming". Only a card',
+    '# that cannot hold the model needs it, so it is switched off when the card can.',
+    'try:',
+    '    import torch as _torch',
+    '    if _torch.cuda.is_available() and _torch.cuda.get_device_properties(0).total_memory >= 12 * 1024 ** 3:',
+    "        os.environ['ACE_CPU_OFFLOAD'] = '0'",
+    "        print('cpu_offload: off (the card holds the model)', flush=True)",
+    'except Exception as _exc:',
+    "    print('cpu_offload: left at its default (' + str(_exc) + ')', flush=True)",
+    "print('offline boot:', script, flush=True)",
+    "os.environ['ACE_CPU_OFFLOAD'] = '1'",
+    '',
+    "print('cpu_offload: on (layers stream from RAM)', flush=True)",
+    '',
     'if not os.path.isfile(script):',
-    "    print('the code dataset is not mounted: no public/song_gpu_offline.py under '",
-    "          '/kaggle/input', flush=True)",
-    "    try:",
-    "        print('  /kaggle/input has', sorted(os.listdir('/kaggle/input')), flush=True)",
-    "    except OSError as _exc:",
-    "        print('  /kaggle/input cannot be listed:', _exc, flush=True)",
-    "    print('attach " + codeDataset + " and " + weightsDataset + " to this kernel', flush=True)",
+    "    print('the code dataset is not mounted under /kaggle/input', flush=True)",
+    "    print('attach bob21savage/song-gpu-code and bob21savage/song-gpu-weights to this kernel', flush=True)",
     '    sys.exit(2)',
     'sys.path.insert(0, CODE)',
+    "os.environ.setdefault('SONG_WARM_LYRICS', '0')",
+    '',
+    "os.environ['ACE_CPU_OFFLOAD'] = '1'",
+    '',
+    "print('cpu_offload: on (layers stream from RAM)', flush=True)",
+    '',
     "runpy.run_path(script, run_name='__main__')",
     '',
-  ].join('\n');
+  ].join('\n').split('SONG_JOIN_KEY_HERE').join(JSON.stringify(joinKey || ''));
 }
 
 // The boot as a notebook with one cell, because this kernel's runs are the notebook

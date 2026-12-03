@@ -646,22 +646,48 @@ async function startGpu(request, env, url) {
     }, 501);
   }
 
-  // A queued run is a session Kaggle already counts, and every press queues one more:
-  // three presses put two sessions in that count, and the next answer was "Maximum batch
-  // GPU session count of 2 reached" for a GPU that was not running at all. A queued run is
-  // reported instead of stacking another request behind it.
-  const alreadyQueued = await readRun();
-  if (alreadyQueued.run && alreadyQueued.run.state === 'queued') {
+  // A queued run already counts against the two sessions Kaggle allows, so this press
+  // writes the next version instead of queueing a second request behind it. The version
+  // carries the boot version 16 ran, and it starts when a card frees.
+  // The version Kaggle lists is read back first. When its cell already is the boot
+  // version 16 ran, nothing is pushed: a push writes another version, and that version
+  // queues behind the one already waiting. The listed version is what a start means.
+  const listedShape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
+  const listedScript = gpuKernelScript(
+    poolJoinKey(env),
+    String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
+    String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
+    listedShape,
+  );
+  let listed = null;
+  try {
+    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/pull?userName='
+      + encodeURIComponent(auth.handle) + '&kernelSlug=' + GPU_SLUG,
+      { headers: { authorization: auth.header } });
+    if (answer.ok) {
+      const read = await answer.json();
+      const notebook = JSON.parse(String((read.blob && read.blob.source) || ''));
+      const cells = (notebook && notebook.cells) || [];
+      const first = cells[0] || {};
+      const cell = String(Array.isArray(first.source) ? first.source.join('') : (first.source || ''));
+      listed = {
+        chars: cell.length,
+        sameAsVersion16: cell.trim() === listedScript.trim(),
+      };
+    }
+  } catch (err) {}
+  if (listed && listed.sameAsVersion16) {
+    const seen = await readRun();
     return json({
       configured: true,
       started: false,
-      queued: true,
-      status: alreadyQueued.run,
+      reused: true,
+      status: seen.run,
       quota: await kaggleQuota(auth),
-      error: 'Kaggle already has this kernel queued (since '
-        + String(alreadyQueued.run.lastRunTime ||'').slice(11, 16) + 'Z). It starts the'
-        + ' version that was queued when a card frees; pressing again only adds another queued'
-        + ' session to the same limit of two instead of starting one.',
+      stored: listed,
+      note: 'The version Kaggle lists already is the version-16 boot, so this press wrote '
+        + 'nothing: no new version was created and nothing new was queued. Its run is the one '
+        + 'to start, and status says where it stands.',
     });
   }
   // One shape name, used twice: the API field and the notebook's own metadata, so a
@@ -693,6 +719,8 @@ async function startGpu(request, env, url) {
     // starts the service and joins the pool on its own - no editor, no cell to run.
     // What Kaggle then does with the request is its own queue, and this account has
     // watched that queue sit for a day.
+    // Save & Run All starts a session; Quick Save writes the next version and queues
+    // nothing, which is what a press can do while this kernel already has a run queued.
     kernelExecutionType: 'SAVE_AND_RUN_ALL',
     isPrivate: true,
     enableGpu: true,
@@ -717,6 +745,12 @@ async function startGpu(request, env, url) {
     categoryIds: [],
   };
 
+  const intended = gpuKernelScript(
+    poolJoinKey(env),
+    String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
+    String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
+    shape,
+  );
   let pushed = null;
   let said = '';
   try {
@@ -747,20 +781,48 @@ async function startGpu(request, env, url) {
     return json({ configured: true, started: false, error: 'Could not reach Kaggle: ' + (err && err.message) }, 502);
   }
 
+  // What Kaggle actually stored for the version just written: the pull is the copy a run
+  // reads, so it is compared with the boot this press sent rather than assumed to match.
+  let version = null;
+  try {
+    const saved = JSON.parse(said || '{}');
+    version = Number(saved.versionNumber) || null;
+  } catch (err) {}
+  let stored = null;
+  try {
+    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/pull?userName='
+      + encodeURIComponent(auth.handle) + '&kernelSlug=' + GPU_SLUG,
+      { headers: { authorization: auth.header } });
+    if (answer.ok) {
+      const read = await answer.json();
+      const notebook = JSON.parse(String((read.blob && read.blob.source) || ''));
+      const cells = (notebook && notebook.cells) || [];
+      const first = cells[0] || {};
+      const source = String(Array.isArray(first.source) ? first.source.join('') : (first.source || ''));
+      stored = {
+        chars: source.length,
+        sameAsVersion16: source.trim() === intended.trim(),
+        kaggle: (notebook && notebook.metadata && notebook.metadata.kaggle) || null,
+      };
+    }
+  } catch (err) {}
+  const note = queued
+    ? 'Kaggle already holds a run of this kernel, so this press wrote the next version and read it back: stored.sameAsVersion16 is that copy compared with the boot version 16 ran. The version starts when a card frees; another press would only queue a session behind it.'
+    : 'Kaggle accepted the run. It boots the notebook on its own and the machine joins the pool when it does; Kaggle decides when a card is free.';
   const editor = 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG + '/edit';
-  // Kaggle accepted the run. That is all it means: the card is handed out by its
-  // scheduler, so "accepted" is not "running", and the queue length is not ours to
-  // shorten. The run page is where its state is read.
   return json({
     configured: true,
-    started: Boolean(pushed),
+    started: !queued,
+    queued,
+    version,
+    stored,
     editor,
     run: 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG,
-    note: 'Kaggle accepted the run. It boots the notebook on its own and the machine '
-      + 'joins the pool when it does; Kaggle decides when a card is free.',
+    note,
     said,
   });
 }
+
 
 // --- the GPU pool ------------------------------------------------------------
 // Every machine that installs the agent publishes its own tunnel address here.

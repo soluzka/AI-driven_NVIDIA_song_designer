@@ -426,7 +426,7 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
 // A notebook with the boot as its one cell. The editor is a notebook editor, so a
 // script kernel edited there was saved as a .ipynb holding Python, and Kaggle then
 // failed the run with "Notebook does not appear to be JSON".
-function gpuKernelNotebook(joinKey, codeDataset, weightsDataset) {
+function gpuKernelNotebook(joinKey, codeDataset, weightsDataset, machineShape) {
   const lines = gpuKernelScript(joinKey, codeDataset, weightsDataset).split('\n');
   return JSON.stringify({
     cells: [{
@@ -442,6 +442,17 @@ function gpuKernelNotebook(joinKey, codeDataset, weightsDataset) {
     metadata: {
       kernelspec: { display_name: 'Python 3', language: 'python', name: 'python3' },
       language_info: { name: 'python' },
+      // The API's enableGpu asks for a card; this is what the notebook itself boots
+      // with. The saved version carrying isGpuEnabled: false ran on the CPU, where the
+      // 3.5B load fails and the boot ends at SystemExit 4 - which is exactly the run
+      // that had a T4 named in its accelerator and no GPU in the session.
+      kaggle: {
+        accelerator: String(machineShape || 'NvidiaTeslaT4').replace(/^N/, 'n'),
+        isGpuEnabled: true,
+        isInternetEnabled: true,
+        language: 'python',
+        sourceType: 'notebook',
+      },
     },
     nbformat: 4,
     nbformat_minor: 5,
@@ -665,6 +676,9 @@ async function startGpu(request, env, url) {
     }, 501);
   }
 
+  // One shape name, used twice: the API field and the notebook's own metadata, so a
+  // run cannot ask for a T4 and then boot the notebook without it.
+  const shape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
   const body = {
     slug: auth.handle + '/' + GPU_SLUG,
     newTitle: 'song gpu pool',
@@ -678,6 +692,7 @@ async function startGpu(request, env, url) {
       poolJoinKey(env),
       String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
       String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
+      shape,
     ),
     language: 'python',
     kernelType: 'notebook',
@@ -691,7 +706,7 @@ async function startGpu(request, env, url) {
     // T4 x2 is the only free GPU Kaggle hands out: the P100 was retired on
     // 15 September 2026, and L4, A100, H100 and RTX Pro are for specific
     // competitions or admins only. Asking for one of those queues just the same.
-    machineShape: String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim(),
+    machineShape: shape,
     enableInternet: true,
     // The datasets are what make an offline run possible at all.
     datasetDataSources: [

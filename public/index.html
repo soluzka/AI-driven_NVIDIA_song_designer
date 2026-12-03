@@ -8074,6 +8074,9 @@ setTimeout(step,400);
         // until it is opened. closed: the tab shows, and the next song brings the
         // card back, so closing is not a switch that stays off.
         let remixMode = 'open';
+        // True when the player pushed an open card aside, so closing it can put
+        // the card back instead of guessing.
+        let remixParked = false;
         function renderRemixShell() {
             const card = document.getElementById('remixCard');
             const tab = document.getElementById('remixTab');
@@ -8166,7 +8169,14 @@ setTimeout(step,400);
 
         function openPlayer(url, title, desc, thumbnail) {
             recordClick(url, title);
-            stopRemixCards();
+            // The player is an overlay, so the card steps aside to its tab rather
+            // than being torn down: the list of matches is still there, on the
+            // same song, once the player closes.
+            remixParked = remixMode === 'open';
+            if (remixTimer && remixParked) {
+                remixMode = 'minimised';
+                renderRemixShell();
+            }
             // Opening another video replaces whatever was playing.
             stopPlayerMedia();
             playerGeneration += 1;
@@ -8518,6 +8528,12 @@ setTimeout(step,400);
             stopRemixAudio();
             if (window._remixStopVisuals) { window._remixStopVisuals(); window._remixStopVisuals = null; }
             playerOpenedAt = 0;
+            // The card the player pushed aside comes back, where it left off.
+            if (remixParked && remixTimer) {
+                remixMode = 'open';
+                renderRemixShell();
+            }
+            remixParked = false;
         }
 
         // Escape closes the player too: an embed that refuses to load can

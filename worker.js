@@ -423,6 +423,41 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
   ].join('\n');
 }
 
+// The boot as a notebook with one cell, because this kernel's runs are the notebook
+// pipeline: the same Python that a script kernel would run, in the form that pipeline
+// can read.
+function gpuKernelNotebook(joinKey, codeDataset, weightsDataset, machineShape) {
+  const lines = gpuKernelScript(joinKey, codeDataset, weightsDataset).split('\n');
+  return JSON.stringify({
+    cells: [{
+      // nbformat 4.5 wants an id: a save warned "Cell is missing an id field, this
+      // will become a hard error in future nbformat versions".
+      id: 'boot',
+      cell_type: 'code',
+      execution_count: null,
+      metadata: {},
+      outputs: [],
+      source: lines.map((line, i) => (i === lines.length - 1 ? line : line + '\n')),
+    }],
+    metadata: {
+      kernelspec: { display_name: 'Python 3', language: 'python', name: 'python3' },
+      language_info: { name: 'python' },
+      // The API's enableGpu asks; this is what the notebook boots with. A saved
+      // version carrying isGpuEnabled: false ran on the CPU, where the 3.5B load fails
+      // and the run ends at SystemExit 4 with a T4 named in its accelerator.
+      kaggle: {
+        accelerator: String(machineShape || 'NvidiaTeslaT4').replace(/^N/, 'n'),
+        isGpuEnabled: true,
+        isInternetEnabled: true,
+        language: 'python',
+        sourceType: 'notebook',
+      },
+    },
+    nbformat: 4,
+    nbformat_minor: 5,
+  });
+}
+
 function gpuKernelScriptOnline(joinKey) {
   return [
     'import os, re, socket, subprocess, sys',
@@ -650,19 +685,21 @@ async function startGpu(request, env, url) {
     // then failed the run with "Notebook does not appear to be JSON". The kernel is
     // a notebook with the boot as its one cell, so the editor and a batch run read
     // the same file and neither has to parse a script as JSON.
-    // A script kernel, not a notebook. The notebook route made Kaggle boot a JSON
-    // document whose one cell it had to parse before running anything, and a run of
-    // that sat at "starting" and executed no Python at all. A script kernel runs the
-    // boot as it is; the text pushed is the same dozen lines either way.
-    text: gpuKernelScript(
+    // A notebook, because this kernel was created as one: its runs convert the text
+    // with jupyter-nbconvert, so Python text in the body is the NotJSONError that
+    // ended a run at 8.6s. A notebook document whose one cell is that same boot is
+    // what that pipeline can run - and isGpuEnabled is what gives it a card, without
+    // which v18 was a notebook that booted on the CPU and ran nothing.
+    text: gpuKernelNotebook(
       // The key the pool endpoints verify; a kernel given a different value boots fine
       // and then gets 403 Forbidden from every join.
       poolJoinKey(env),
       String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
       String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
+      shape,
     ),
     language: 'python',
-    kernelType: 'script',
+    kernelType: 'notebook',
     // Save & Run All: the version is created and Kaggle boots it, so the machine
     // starts the service and joins the pool on its own - no editor, no cell to run.
     // What Kaggle then does with the request is its own queue, and this account has

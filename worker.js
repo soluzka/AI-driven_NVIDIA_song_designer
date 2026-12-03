@@ -783,7 +783,11 @@ async function startGpu(request, env, url) {
   }
   const last = seen.lastStart;
   const waited = Date.now() - last;
-  if (last && waited < GPU_COOLDOWN_MS) {
+  // The cooldown spaces out presses at a version that might still start. It does not
+  // apply to a version Kaggle has stopped running: waiting there buys nothing, and a
+  // press that answers "try again in fifteen minutes" for a dead queue is the same
+  // dead end in a different shape.
+  if (last && waited < GPU_COOLDOWN_MS && !queuedStale) {
     return json({
       configured: true,
       started: false,

@@ -724,29 +724,6 @@
             padding: 8px 16px; font-size: 12px; font-weight: 600; cursor: pointer;
         }
         .player-poster-open:hover { background: rgba(255,255,255,0.26); }
-        /* One ad slot, low on the right. It stays closed until a publisher id
-           and unit, or a network's own tag, is set in config.js. */
-        /* An ad area in the page, not floating over it: the creative sits in this
-           box, which stays where it is and says plainly when nothing can fill it. */
-        .ad-slot {
-            position: relative; margin: 22px auto 8px;
-            width: min(334px, calc(100% - 32px)); padding: 12px 14px 14px;
-            background: var(--surface2); border: 1px solid var(--border);
-            border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.35);
-            font-size: 12px; color: var(--text-dim); text-align: center;
-        }
-        .ad-note { padding: 8px 2px 4px; line-height: 1.45; color: var(--text-dim); }
-        .ad-slot[hidden] { display: none; }
-        .ad-slot-label {
-            font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
-            color: var(--text-dim); opacity: 0.8;
-        }
-        .ad-slot-title { margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--text); }
-        .ad-slot-body { margin-top: 6px; line-height: 1.45; }
-        .ad-slot-close {
-            position: absolute; top: 4px; right: 6px; background: none; border: none;
-            color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer;
-        }
         /* The notice's stored-key inventory and its per-group choices. */
         .cookie-list {
             flex-basis: 100%; max-height: 190px; overflow: auto;
@@ -1188,15 +1165,6 @@
         <div class="voice-transcript" id="voiceTranscript"></div>
     </div>
 
-    <!-- An ad area in the page, not floating over it: the creative sits in this
-         box, which stays here and says so when no network is connected. -->
-    <aside class="ad-slot" id="adSlot" aria-label="Advertisement" hidden>
-        <button class="ad-slot-close" type="button" onclick="hideAdSlot()"
-                title="Hide this ad area">&times;</button>
-        <div class="ad-slot-label">Ad</div>
-        <div class="ad-slot-body" id="adSlotBody"></div>
-    </aside>
-
     <!-- Voice fit: one phrase in, the same phrase in the key and tone of the song -->
     <div class="fit-panel" id="fitPanel" hidden>
         <div class="fit-head">
@@ -1460,8 +1428,7 @@ setTimeout(step,400);
     <!-- The page's own cookie notice: what is stored here, and a choice per group. -->
     <div class="cookie-banner" id="cookieBanner" role="dialog" aria-live="polite" hidden>
         <span>This page stores a few values in this browser to work, always with every group
-            on: measurement remembers your last search, and ads come from the network wired
-            into config.js or Google's demo unit.
+            on: measurement is what remembers your last search.
             <button class="cookie-link" type="button" onclick="toggleCookieList()">What is stored</button>
         </span>
         <div class="cookie-list" id="cookieList" hidden></div>
@@ -7948,7 +7915,6 @@ setTimeout(step,400);
             { key: 'syncCodePrev', group: 'necessary', what: 'the previous pairing code, while a new one is saved' },
             { key: 'syncPending', group: 'necessary', what: 'a saved search waiting to reach the site' },
             { key: 'lastSearch', group: 'measurement', what: 'your last search, so it is still on the page next time' },
-            { key: 'adsHidden', group: 'ads', what: 'that you closed the ad slot' }
         ];
 
         // Accept all: there is no partial state to record, so the decision is
@@ -7956,7 +7922,7 @@ setTimeout(step,400);
         function readConsent() {
             try {
                 const doc = JSON.parse(localStorage.getItem(COOKIE_KEY) || 'null');
-                if (doc && doc.measurement && doc.ads) return doc;
+                if (doc && doc.measurement) return doc;
             } catch (err) {}
             return null;
         }
@@ -7964,15 +7930,13 @@ setTimeout(step,400);
         function saveConsent() {
             try {
                 localStorage.setItem(COOKIE_KEY, JSON.stringify({
-                    necessary: true, measurement: true, ads: true, at: Date.now()
+                    necessary: true, measurement: true, at: Date.now()
                 }));
             } catch (err) {}
             const banner = document.getElementById('cookieBanner');
             if (banner) banner.hidden = true;
         }
 
-        function adsAllowed() { return true; }
-        function measurementAllowed() { return true; }
 
         function escapeCookieText(value) {
             return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -7997,146 +7961,6 @@ setTimeout(step,400);
             if (list) list.hidden = !list.hidden;
         }
 
-        function hideAdSlot() {
-            try { localStorage.setItem('adsHidden', '1'); } catch (err) {}
-            const slot = document.getElementById('adSlot');
-            if (slot) slot.hidden = true;
-        }
-
-        // One real placement, in this order: a network's own https tag as a frame,
-        // the publisher's AdSense units, or a Google Ad Manager ad unit path. The
-        // configured default path is Google's own demo unit, so a real test ad
-        // renders before any account exists; replace it with your network's unit.
-        let adSenseRequested = false;
-        let gptRequested = false;
-        let gptEnabled = false;
-        let gptCount = 0;
-
-        function loadAdSense(client) {
-            if (adSenseRequested) return;
-            adSenseRequested = true;
-            try {
-                const script = document.createElement('script');
-                script.async = true;
-                script.crossOrigin = 'anonymous';
-                script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client='
-                    + encodeURIComponent(client);
-                document.head.appendChild(script);
-            } catch (err) { adSenseRequested = false; }
-        }
-
-        function loadGpt() {
-            if (gptRequested) return;
-            gptRequested = true;
-            window.googletag = window.googletag || { cmd: [] };
-            try {
-                const script = document.createElement('script');
-                script.async = true;
-                script.crossOrigin = 'anonymous';
-                script.src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
-                document.head.appendChild(script);
-            } catch (err) { gptRequested = false; }
-        }
-
-        function renderGptUnit(body, path) {
-            const id = 'adGpt' + (++gptCount);
-            const holder = document.createElement('div');
-            holder.id = id;
-            holder.style.minHeight = '250px';
-            holder.style.width = '300px';
-            body.appendChild(holder);
-            loadGpt();
-            window.googletag.cmd.push(() => {
-                try {
-                    if (!gptEnabled) {
-                        window.googletag.pubads().enableSingleRequest();
-                        window.googletag.pubads().setCentering(true);
-                        window.googletag.pubads().collapseEmptyDivs(true);
-                        window.googletag.pubads().addEventListener('slotRenderEnded', (event) => {
-                            // A request that is not filled must leave no empty box: the
-                            // panel closes instead of standing there with nothing in it.
-                            if (!event.isEmpty) return;
-                            const own = document.getElementById(event.slot.getSlotElementId());
-                            if (own) own.remove();
-                            const panel = document.getElementById('adSlotBody');
-                            if (panel && !panel.querySelector('iframe')) {
-                                panel.innerHTML = '<div class="ad-note">No ad was available for this space.</div>';
-                            }
-                        });
-                        window.googletag.enableServices();
-                        gptEnabled = true;
-                    }
-                    window.googletag.defineSlot(path, [[300, 250]], id)
-                        .addService(window.googletag.pubads());
-                    window.googletag.display(id);
-                } catch (err) {}
-            });
-        }
-
-        function renderAdSlot() {
-            const slot = document.getElementById('adSlot');
-            const body = document.getElementById('adSlotBody');
-            if (!slot || !body) return;
-            body.innerHTML = '';
-            if (!adsAllowed()) { slot.hidden = true; return; }
-            let hidden = '';
-            try { hidden = localStorage.getItem('adsHidden') || ''; } catch (err) {}
-            if (hidden === '1') { slot.hidden = true; return; }
-            const client = String(window.ADS_CLIENT || '').trim();
-            const units = Array.isArray(window.ADS_UNITS) ? window.ADS_UNITS : [];
-            const path = String(window.ADS_PATH || '').trim();
-            const tag = String(window.ADS_TAG || '').trim();
-            const script = String(window.ADS_SCRIPT || '').trim();
-            if (/^https:\/\//i.test(script)) {
-                const net = document.createElement('script');
-                net.async = true;
-                net.src = script;
-                document.head.appendChild(net);
-                slot.hidden = false;
-                return;
-            }
-            if (/^https:\/\//i.test(tag)) {
-                const frame = document.createElement('iframe');
-                frame.src = tag;
-                frame.title = 'Advertisement';
-                frame.style.display = 'block';
-                frame.style.width = '100%';
-                frame.style.height = '260px';
-                frame.style.border = '0';
-                body.appendChild(frame);
-                slot.hidden = false;
-                return;
-            }
-            if (client && units.length) {
-                units.forEach((unit) => {
-                    const ins = document.createElement('ins');
-                    ins.className = 'adsbygoogle';
-                    ins.style.display = 'block';
-                    ins.style.width = '100%';
-                    ins.style.minHeight = '200px';
-                    ins.setAttribute('data-ad-client', client);
-                    ins.setAttribute('data-ad-slot', String(unit).trim());
-                    ins.setAttribute('data-ad-format', 'auto');
-                    body.appendChild(ins);
-                    loadAdSense(client);
-                    try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (err) {}
-                });
-                slot.hidden = false;
-                return;
-            }
-            if (path) {
-                renderGptUnit(body, path);
-                slot.hidden = false;
-                return;
-            }
-            // Nothing is wired, so the box stays and says so: an empty rectangle
-            // the size of an ad would read as a broken ad.
-            body.innerHTML = '<div class="ad-note">No ad network is connected yet.</div>';
-            slot.hidden = false;
-        }
-
-        function showAdSlot() { renderAdSlot(); }
-
         (function initConsent() {
             renderCookieList();
             // The first visit shows the notice and records the choice; every later
@@ -8145,7 +7969,6 @@ setTimeout(step,400);
             saveConsent();
             const banner = document.getElementById('cookieBanner');
             if (banner) banner.hidden = !firstVisit;
-            renderAdSlot();
         })();
 
         function openPlayer(url, title, desc, thumbnail) {

@@ -1224,8 +1224,8 @@
         </ul>
     </aside>
 
-    <!-- One timed card for each song the search found: its stored category is
-         what remix relevance means here, and the band is the same for all. -->
+            <!-- One timed card for each song the search found: its stored category
+         when the index has one, otherwise the search that matched it. -->
     <aside class="remix-card" id="remixCard" aria-live="polite" hidden>
         <button class="remix-min" type="button" onclick="minimiseRemix()" title="Minimise">&minus;</button>
         <button class="remix-close" type="button" onclick="closeRemixCard()"
@@ -8046,9 +8046,9 @@ setTimeout(step,400);
             if (banner) banner.hidden = !firstVisit;
         })();
 
-        // One timed card for each song the search found. Its stored genre is what
-        // remix relevance can mean here; the band and models are the same for
-        // every category, so the card says that instead of implying otherwise.
+        // One timed card for each song the search found. A stored genre is what
+        // remix relevance can mean; where the index stores none, the card names
+        // the search that matched the song instead.
         let remixTimer = null;
         let remixIndex = 0;
         let remixCurrent = null;
@@ -8116,9 +8116,14 @@ setTimeout(step,400);
                         + (kind ? ' \u00b7 ' + kind : '')
                         + (confidence !== null ? ' \u00b7 ' + confidence.toFixed(2) : '');
                 } else {
-                    category.textContent = source
-                        ? 'Category: none stored \u00b7 from ' + source
-                        : 'Category: none stored for this one';
+                    // No category is stored for this one, so the line says the
+                    // one relevance that is real: the search that matched it.
+                    const box = document.getElementById('searchInput');
+                    const query = box && box.value ? String(box.value).trim() : '';
+                    const matched = query
+                        ? 'Matched your search \u201c' + query + '\u201d'
+                        : 'Matched this search';
+                    category.textContent = source ? matched + ' \u00b7 from ' + source : matched;
                 }
             }
             if (count) count.textContent = number + ' of ' + total;
@@ -8126,19 +8131,8 @@ setTimeout(step,400);
             if (tabCount) tabCount.textContent = number + ' of ' + total;
             renderRemixShell();
         }
-        // Only a row the index actually classified can be called remix relevant:
-        // cycling through rows it did not classified is what kept saying "none
-        // stored" for a video that has no category anywhere on the page.
-        function hasStoredGenre(video) {
-            const stored = video && (video.genre || video.g);
-            if (!stored) return false;
-            if (typeof stored === 'string') return Boolean(stored.trim());
-            const label = stored.genre || stored.n;
-            return Boolean(label && String(label).trim());
-        }
         function startRemixCards() {
-            const results = (Array.isArray(window._lastResults) ? window._lastResults : [])
-                .filter(hasStoredGenre);
+            const results = Array.isArray(window._lastResults) ? window._lastResults : [];
             stopRemixCards();
             if (!results.length) return;
             remixIndex = 0;

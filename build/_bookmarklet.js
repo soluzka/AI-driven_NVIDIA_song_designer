@@ -1,7 +1,7 @@
 (function(){
-var done=false,seenPressed=false;
+var done=false,editTried=false,navTried=false,started=Date.now();
 var text=function(e){return ((e.getAttribute&&(e.getAttribute('aria-label')||e.getAttribute('title')))||'')+' '+(e.textContent||'')};
-var clickable=function(){return [].slice.call(document.querySelectorAll('button,[role=button],[role=menuitem]'))};
+var clickable=function(){return [].slice.call(document.querySelectorAll('button,[role=button],[role=menuitem],a'))};
 var frames=function(){var out=[];[].slice.call(document.querySelectorAll('iframe')).forEach(function(f){try{if(f.contentDocument&&f.contentDocument.body)out.push(f.contentDocument)}catch(e){}});return out};
 var confirmDialog=function(){
   setTimeout(function(){
@@ -25,17 +25,26 @@ var press=function(){
   }
   return false;
 };
-var scan=function(){
+var openEditor=function(){
+  if(editTried)return false;
+  editTried=true;
+  var edit=clickable().filter(function(e){return /^edit$/i.test(((e.textContent||'').replace(/\s+/g,' ').trim()))||/^edit$/i.test((e.getAttribute&&e.getAttribute('aria-label'))||'')});
+  if(edit.length){edit[0].click();return true}
+  return false;
+};
+var step=function(){
   if(done)return;
   if(press()){done=true;observer.disconnect();return}
-  var docs=frames();
-  for(var i=0;i<docs.length;i++){
-    var b=[].slice.call(docs[i].querySelectorAll('button,[role=button]')).filter(function(e){return /run all|fast_forward/i.test(text(e))});
-    if(b.length&&!done){b[0].click();confirmDialog();done=true;observer.disconnect();return}
+  if(openEditor()){return}
+  if(!navTried&&location.pathname.indexOf('/edit')<0&&Date.now()-started>4000){
+    navTried=true;
+    var m=location.pathname.match(/^\/code\/([^\/]+)\/([^\/]+)/);
+    if(m&&confirm('This is the notebook view, and it has no Run control. Open /code/'+m[1]+'/'+m[2]+'/edit? That is the editor when you are signed in as the notebook owner.')){
+      location.href='https://www.kaggle.com/code/'+m[1]+'/'+m[2]+'/edit';
+    }
+    return;
   }
-};
-var report=function(){
-  if(done)return;
+  if(Date.now()-started<120000){setTimeout(step,700);return}
   done=true;observer.disconnect();
   var seen=[];
   clickable().slice(0,40).forEach(function(e){
@@ -44,10 +53,9 @@ var report=function(){
   });
   var body=document.body.innerText||'';
   var state=/session is starting/i.test(body)?'session is starting':(/queued/i.test(body)?'queued':(/commit/i.test(body)?'commit view':(/is now running/i.test(body)?'running':'no session text')));
-  alert('No Run control after 90 seconds ('+state+'). The controls on this page read: '+(seen.slice(0,15).join(' | ')||'none')+'. Paste that list back and the selector can be fixed.');
+  alert('No Run control after two minutes ('+state+'). The controls on this page read: '+(seen.slice(0,15).join(' | ')||'none')+'. Paste that list back and the selector can be fixed.');
 };
-var observer=new MutationObserver(function(){scan()});
-observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true});
-setTimeout(scan,300);
-setTimeout(report,90000);
+var observer=new MutationObserver(function(){if(!done)step()});
+observer.observe(document.documentElement,{childList:true,subtree:true});
+setTimeout(step,400);
 })()

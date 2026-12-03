@@ -423,6 +423,28 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
   ].join('\n');
 }
 
+// A notebook with the boot as its one cell. The editor is a notebook editor, so a
+// script kernel edited there was saved as a .ipynb holding Python, and Kaggle then
+// failed the run with "Notebook does not appear to be JSON".
+function gpuKernelNotebook(joinKey, codeDataset, weightsDataset) {
+  const lines = gpuKernelScript(joinKey, codeDataset, weightsDataset).split('\n');
+  return JSON.stringify({
+    cells: [{
+      cell_type: 'code',
+      execution_count: null,
+      metadata: {},
+      outputs: [],
+      source: lines.map((line, i) => (i === lines.length - 1 ? line : line + '\n')),
+    }],
+    metadata: {
+      kernelspec: { display_name: 'Python 3', language: 'python', name: 'python3' },
+      language_info: { name: 'python' },
+    },
+    nbformat: 4,
+    nbformat_minor: 5,
+  });
+}
+
 function gpuKernelScriptOnline(joinKey) {
   return [
     'import os, re, socket, subprocess, sys',
@@ -643,7 +665,11 @@ async function startGpu(request, env, url) {
   const body = {
     slug: auth.handle + '/' + GPU_SLUG,
     newTitle: 'song gpu pool',
-    text: gpuKernelScript(
+    // The editor is a notebook editor: it saved this script as a .ipynb and Kaggle
+    // then failed the run with "Notebook does not appear to be JSON". The kernel is
+    // a notebook with the boot as its one cell, so the editor and a batch run read
+    // the same file and neither has to parse a script as JSON.
+    text: gpuKernelNotebook(
       // The key the pool endpoints verify; a kernel given a different value boots fine
       // and then gets 403 Forbidden from every join.
       poolJoinKey(env),
@@ -651,7 +677,7 @@ async function startGpu(request, env, url) {
       String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
     ),
     language: 'python',
-    kernelType: 'script',
+    kernelType: 'notebook',
     // Quick Save: the version is created and no cell runs, so this never adds another
     // queued GPU version. The editor loads the saved code, and Start Session there is
     // the one click that asks Kaggle for a card.

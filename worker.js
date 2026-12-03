@@ -339,6 +339,19 @@ export default {
 // project's own boot - clone the repo, run the song service, open a tunnel, join
 // the pool - so what appears in the pool is this machine's model, not a stranger's.
 const GPU_SLUG = 'song-gpu-pool';
+
+// The panel starts one kernel; another can be asked for with ?slug=song-gpu-pool-2.
+// That is how a second kernel is pushed under its own slug, to learn whether a wait
+// belongs to one kernel's queue entry or to the account: a fresh kernel queued the
+// same way says the account, a kernel that gets a card says this one's entry.
+function gpuSlug(url) {
+  let asked = '';
+  try {
+    asked = String(new URL(url).searchParams.get('slug') || '');
+  } catch (err) {}
+  const clean = asked.toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, '');
+  return /^[a-z0-9][a-z0-9-]{0,63}$/.test(clean) ? clean : GPU_SLUG;
+}
 const GPU_COOLDOWN_MS = 30 * 60 * 1000;
 // How long a run may sit before it stops counting as a boot. Kaggle queues a
 // version and allocates a card when one frees; well past this with no join the
@@ -449,14 +462,14 @@ function gpuKernelScriptOnline(joinKey) {
 // path form /kernels/status/<owner>/<slug> answers 404 - the parameters are the
 // only form that works - which is why the site used to know only the start time
 // and counted a run Kaggle never gave a card to as a boot.
-async function kaggleStatus(env, auth) {
+async function kaggleStatus(env, auth, slug = GPU_SLUG) {
   const run = { lastRunTime: null, state: '', failure: '' };
   try {
     const answer = await fetch('https://www.kaggle.com/api/v1/kernels/list?user='
       + encodeURIComponent(auth.handle), { headers: { authorization: auth.header } });
     if (answer.ok) {
       const body = await answer.json();
-      const mine = Array.isArray(body) ? body.find((k) => String(k.ref || '').endsWith('/' + GPU_SLUG)) : null;
+      const mine = Array.isArray(body) ? body.find((k) => String(k.ref || '').endsWith('/' + slug)) : null;
       // Deliberately no ref: it is "<handle>/song-gpu-pool", and this route is public.
       // The account name is not something this site hands out.
       run.lastRunTime = (mine && mine.lastRunTime) || null;
@@ -464,7 +477,7 @@ async function kaggleStatus(env, auth) {
   } catch (err) {}
   try {
     const answer = await fetch('https://www.kaggle.com/api/v1/kernels/status?userName='
-      + encodeURIComponent(auth.handle) + '&kernelSlug=' + GPU_SLUG,
+      + encodeURIComponent(auth.handle) + '&kernelSlug=' + slug,
       { headers: { authorization: auth.header } });
     if (answer.ok) {
       const body = await answer.json();
@@ -478,12 +491,12 @@ async function kaggleStatus(env, auth) {
 // The reason a run ended, in Kaggle's words. The status answer names the state but
 // not always the cause, and the cause is what a visitor needs, so the kernel's own
 // log is read when the failure text is empty.
-async function kaggleFailureLine(auth, run) {
+async function kaggleFailureLine(auth, run, slug = GPU_SLUG) {
   if (!run || !/error|fail|cancel/.test(run.state || '')) return '';
   if (run.failure) return run.failure;
   try {
     const answer = await fetch('https://www.kaggle.com/api/v1/kernels/output?userName='
-      + encodeURIComponent(auth.handle) + '&kernelSlug=' + GPU_SLUG,
+      + encodeURIComponent(auth.handle) + '&kernelSlug=' + slug,
       { headers: { authorization: auth.header } });
     if (!answer.ok) return '';
     const body = await answer.json();
@@ -540,6 +553,11 @@ function refusedRun(run, failure, lastStart, joined) {
 
 async function startGpu(request, env, url) {
   const auth = kaggleAuth(env);
+  // One kernel's clocks are not another's: each slug keeps its own start, join and
+  // guard stamps, so a second kernel can be tried without waiting out the first's
+  // cooldown or being read as the first's boot.
+  const slug = gpuSlug(url);
+  const stamp = (name) => 'gpu:' + slug + ':' + name;
   // These two timestamps used to live in this Worker's STATS KV, whose daily write
   // allowance runs out - and once it did, the cooldown and the boot-window clock were
   // gone for the rest of the day, which is what made the announce answer 500, Start
@@ -585,12 +603,12 @@ async function startGpu(request, env, url) {
   // cleared, so neither the thirty-minute cooldown nor the ninety-minute boot
   // window is spent waiting on a GPU that is not coming.
   const readRun = async () => {
-    const lastStart = Number(await recall('gpu:started_at') || 0);
-    const joined = Number(await recall('gpu:joined_at') || 0);
-    const run = auth ? await kaggleStatus(env, auth) : null;
-    const failure = auth && run ? await kaggleFailureLine(auth, run) : '';
+    const lastStart = Number(await recall(stamp('started_at')) || 0);
+    const joined = Number(await recall(stamp('joined_at')) || 0);
+    const run = auth ? await kaggleStatus(env, auth, slug) : null;
+    const failure = auth && run ? await kaggleFailureLine(auth, run, slug) : '';
     const refused = refusedRun(run, failure, lastStart, joined);
-    if (refused && lastStart) await remember('gpu:started_at', '0');
+    if (refused && lastStart) await remember(stamp('started_at'), '0');
     return { lastStart: refused ? 0 : lastStart, joined, run, failure, refused };
   };
   const state = async () => {
@@ -601,6 +619,8 @@ async function startGpu(request, env, url) {
       // the status answer or only in the run's log.
       status: seen.run ? Object.assign({}, seen.run, { failure: seen.failure || seen.run.failure }) : null,
       configured: Boolean(auth),
+      // The slug, not the reference: the account name stays out of this public route.
+      kernel: slug,
       refused: Boolean(seen.refused),
     };
     if (seen.refused) body.error = seen.refused;
@@ -656,10 +676,10 @@ async function startGpu(request, env, url) {
     // A machine is serving: this run got as far as the pool, which is the difference
     // between a boot still running and a run that ended. Recorded so that a press after
     // it dies is allowed instead of waiting out the whole window.
-    if (!(await remember('gpu:joined_at', String(Date.now())))) guard = 'off (KV refused a write)';
+    if (!(await remember(stamp('joined_at'), String(Date.now())))) guard = 'off (KV refused a write)';
   } else {
     const since = Math.max(last, runBegan(seen.run));
-    const storable = await remember('gpu:guard_at', String(Date.now()));
+    const storable = await remember(stamp('guard_at'), String(Date.now()));
     if (!storable) guard = 'off (KV refused a write)';
     // Only a run Kaggle still holds can be booting: a failed, finished, or
     // never-allocated one is replaced by a new push at no cost, and waiting out the
@@ -683,8 +703,11 @@ async function startGpu(request, env, url) {
   }
 
   const body = {
-    slug: auth.handle + '/' + GPU_SLUG,
-    newTitle: 'song gpu pool',
+    slug: auth.handle + '/' + slug,
+    // A second kernel needs its own title: Kaggle renames a kernel to the title it is
+    // given, and two kernels with the same title read as the same notebook.
+    newTitle: slug === GPU_SLUG ? 'song gpu pool'
+      : 'song gpu pool ' + slug.replace(/^song-gpu-pool-?/, '') || 'song gpu pool 2',
     text: gpuKernelScript(
       // The key the pool endpoints verify; a kernel given a different value boots fine
       // and then gets 403 Forbidden from every join.
@@ -734,7 +757,7 @@ async function startGpu(request, env, url) {
     return json({ configured: true, started: false, error: 'Could not reach Kaggle: ' + (err && err.message) }, 502);
   }
 
-  await remember('gpu:started_at', String(Date.now()));
+  await remember(stamp('started_at'), String(Date.now()));
   return json({
     configured: true,
     started: Boolean(pushed),

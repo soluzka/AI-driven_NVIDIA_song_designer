@@ -603,6 +603,92 @@ async function kaggleQuota(auth) {
     return null;
   }
 }
+// The body a push sends. The one field that decides what Kaggle does with it is
+// kernelExecutionType: SAVE_AND_RUN_ALL creates the version and boots it, while
+// QUICK_SAVE writes the version and queues nothing - which is how the editor's copy
+// is brought up to the current boot without spending a run.
+function kernelBody(auth, env, mode, force) {
+  const shape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
+  const body = {
+    slug: auth.handle + '/' + GPU_SLUG,
+    newTitle: 'song gpu pool',
+    // The editor is a notebook editor: it saved this script as a .ipynb and Kaggle
+    // then failed the run with "Notebook does not appear to be JSON". The kernel is
+    // a notebook with the boot as its one cell, so the editor and a batch run read
+    // the same file and neither has to parse a script as JSON.
+    // A notebook, because this kernel was created as one: its runs convert the text
+    // with jupyter-nbconvert, so Python text in the body is the NotJSONError that
+    // ended a run at 8.6s. A notebook document whose one cell is that same boot is
+    // what that pipeline can run - and isGpuEnabled is what gives it a card, without
+    // which v18 was a notebook that booted on the CPU and ran nothing.
+    text: gpuKernelNotebook(
+      // The key the pool endpoints verify; a kernel given a different value boots fine
+      // and then gets 403 Forbidden from every join.
+      poolJoinKey(env),
+      String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
+      String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
+      shape,
+    ),
+    language: 'python',
+    kernelType: 'notebook',
+    // Save & Run All: the version is created and Kaggle boots it, so the machine
+    // starts the service and joins the pool on its own - no editor, no cell to run.
+    // What Kaggle then does with the request is its own queue, and this account has
+    // watched that queue sit for a day.
+    // Save & Run All starts a session; Quick Save writes the next version and queues
+    // nothing, which is what a press can do while this kernel already has a run queued.
+    // Kaggle's own SDK documents this one scheduling field: "Sets the execution
+    // priority of this kernel session request when queued, lower is better (10 will get
+    // run before 100). Only allowed for certain clients." It is sent only on a forced
+    // press, so a normal press speaks to Kaggle exactly as before.
+    ...(force ? { priority: 10 } : {}),
+    isPrivate: true,
+    enableGpu: true,
+    // T4 x2 is the only free GPU Kaggle hands out: the P100 was retired on
+    // 15 September 2026, and L4, A100, H100 and RTX Pro are for specific
+    // competitions or admins only. Asking for one of those queues just the same.
+    machineShape: shape,
+    enableInternet: true,
+    // The datasets are what make an offline run possible at all.
+    datasetDataSources: [
+      String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
+      String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
+    ],
+    competitionDataSources: [],
+    // Left empty on purpose. Pointing this at the kernel's own slug looked like the way
+    // to mount the previous Output, but Kaggle answers invalidKernelSources for a
+    // kernel that sources itself and silently drops it - kernels/pull then shows
+    // kernelDataSources: [] - so the weights cannot come from here. They come from the
+    // song-gpu-weights dataset that has to exist beside song-gpu-code; without it every
+    // start downloads ~10 GB from Hugging Face first.
+    kernelDataSources: [],
+    categoryIds: [],
+  };
+  body.kernelExecutionType = mode;
+  return body;
+}
+
+// One push to Kaggle, read the way Kaggle answers one: HTTP 200 is not a started
+// run, and a refusal arrives in the body with errorNullable set and versionNumber 0.
+async function pushKernel(auth, body) {
+  try {
+    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/push', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: auth.header },
+      body: JSON.stringify(body),
+    });
+    const said = (await answer.text()).slice(0, 400);
+    let refusal = '';
+    try {
+      const read = JSON.parse(said);
+      refusal = String((read && (read.error || read.errorNullable || read.failureMessage)) || '').trim();
+    } catch (err) {}
+    return { ok: Boolean(answer.ok) && !refusal, said, refusal, reached: true };
+  } catch (err) {
+    return { ok: false, said: String((err && err.message) || err), refusal: '', reached: false };
+  }
+}
+
 async function startGpu(request, env, url) {
   const auth = kaggleAuth(env);
   // These two timestamps used to live in this Worker's STATS KV, whose daily write
@@ -730,18 +816,53 @@ async function startGpu(request, env, url) {
   // what ?batch=1 (or ?force=1) asks for instead of the other way round.
   const batch = url.searchParams.get('force') === '1' || url.searchParams.get('batch') === '1';
   if (!batch) {
+    // The editor opens the saved copy, never this template: a version an editor saved
+    // with an older cell is the one it would run. So a copy that is not this boot is
+    // written first with Quick Save, which creates the version and queues no session,
+    // and the editor then opens the boot the runs are started from.
+    const ready = Boolean(listed && listed.sameAsVersion16 && listed.gpuOn && listed.hasKernelspec);
+    let refreshed = false;
+    let version = null;
+    let said = '';
+    if (!ready) {
+      const attempt = await pushKernel(auth, kernelBody(auth, env, 'QUICK_SAVE', false));
+      said = attempt.said;
+      if (!attempt.ok) {
+        return json({
+          configured: true,
+          started: false,
+          route: 'editor',
+          editor: '/edit',
+          refreshed: false,
+          error: 'Kaggle refused the save the editor copy needs: ' + (attempt.refusal || attempt.said),
+          said: attempt.said,
+          quota: await kaggleQuota(auth),
+          stored: listed,
+        }, attempt.refusal ? 429 : 502);
+      }
+      refreshed = true;
+      try {
+        version = Number(JSON.parse(said || '{}').versionNumber) || null;
+      } catch (err) {}
+    }
     return json({
       configured: true,
       started: false,
       route: 'editor',
       editor: '/edit',
+      refreshed,
+      version,
       status: held.run,
       quota: await kaggleQuota(auth),
       stored: listed,
-      note: 'The boot has only ever run in the editor: open the editor, set Session options '
-        + 'to GPU T4 x2, and press Run All. That session is Kaggle\'s interactive allowance, '
-        + 'separate from the two batch sessions the queue is using. The batch push is the '
-        + 'fallback - press with ?batch=1 - and Kaggle answers that one itself.',
+      note: ready
+        ? 'The saved copy is this boot, so the editor opens it as it is: open the editor, set '
+          + 'Session options to GPU T4 x2, and press Run All. That session is Kaggle\'s interactive '
+          + 'allowance, separate from the batch sessions the queue is using.'
+        : 'The saved copy was not this boot, so version ' + (version || '?') + ' was written with '
+          + 'Quick Save: no session was queued, and the editor now opens the same boot the runs '
+          + 'start from. Open the editor and press Run All.',
+      said,
     });
   }
   const heldState = String((held.run && held.run.state) || '').trim();
@@ -770,62 +891,7 @@ async function startGpu(request, env, url) {
   // One shape name, used twice: the API field and the notebook's own metadata, so a
   // run cannot ask for a T4 and then boot the notebook without it.
   const shape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
-  const body = {
-    slug: auth.handle + '/' + GPU_SLUG,
-    newTitle: 'song gpu pool',
-    // The editor is a notebook editor: it saved this script as a .ipynb and Kaggle
-    // then failed the run with "Notebook does not appear to be JSON". The kernel is
-    // a notebook with the boot as its one cell, so the editor and a batch run read
-    // the same file and neither has to parse a script as JSON.
-    // A notebook, because this kernel was created as one: its runs convert the text
-    // with jupyter-nbconvert, so Python text in the body is the NotJSONError that
-    // ended a run at 8.6s. A notebook document whose one cell is that same boot is
-    // what that pipeline can run - and isGpuEnabled is what gives it a card, without
-    // which v18 was a notebook that booted on the CPU and ran nothing.
-    text: gpuKernelNotebook(
-      // The key the pool endpoints verify; a kernel given a different value boots fine
-      // and then gets 403 Forbidden from every join.
-      poolJoinKey(env),
-      String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
-      String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
-      shape,
-    ),
-    language: 'python',
-    kernelType: 'notebook',
-    // Save & Run All: the version is created and Kaggle boots it, so the machine
-    // starts the service and joins the pool on its own - no editor, no cell to run.
-    // What Kaggle then does with the request is its own queue, and this account has
-    // watched that queue sit for a day.
-    // Save & Run All starts a session; Quick Save writes the next version and queues
-    // nothing, which is what a press can do while this kernel already has a run queued.
-    kernelExecutionType: 'SAVE_AND_RUN_ALL',
-    // Kaggle's own SDK documents this one scheduling field: "Sets the execution
-    // priority of this kernel session request when queued, lower is better (10 will get
-    // run before 100). Only allowed for certain clients." It is sent only on a forced
-    // press, so a normal press speaks to Kaggle exactly as before.
-    ...(force ? { priority: 10 } : {}),
-    isPrivate: true,
-    enableGpu: true,
-    // T4 x2 is the only free GPU Kaggle hands out: the P100 was retired on
-    // 15 September 2026, and L4, A100, H100 and RTX Pro are for specific
-    // competitions or admins only. Asking for one of those queues just the same.
-    machineShape: shape,
-    enableInternet: true,
-    // The datasets are what make an offline run possible at all.
-    datasetDataSources: [
-      String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
-      String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
-    ],
-    competitionDataSources: [],
-    // Left empty on purpose. Pointing this at the kernel's own slug looked like the way
-    // to mount the previous Output, but Kaggle answers invalidKernelSources for a
-    // kernel that sources itself and silently drops it - kernels/pull then shows
-    // kernelDataSources: [] - so the weights cannot come from here. They come from the
-    // song-gpu-weights dataset that has to exist beside song-gpu-code; without it every
-    // start downloads ~10 GB from Hugging Face first.
-    kernelDataSources: [],
-    categoryIds: [],
-  };
+  const body = kernelBody(auth, env, 'SAVE_AND_RUN_ALL', force);
 
   const intended = gpuKernelScript(
     poolJoinKey(env),
@@ -835,32 +901,19 @@ async function startGpu(request, env, url) {
   );
   let pushed = null;
   let said = '';
-  try {
-    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/push', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: auth.header },
-      body: JSON.stringify(body),
-    });
-    said = (await answer.text()).slice(0, 400);
-    // HTTP 200 is not a started run: Kaggle answers a refusal in the body, with
-    // errorNullable set and versionNumber 0. "Maximum batch GPU session count of 2
-    // reached" arrived exactly like that, and the page called it a start.
-    let refusal = '';
-    try {
-      const body = JSON.parse(said);
-      refusal = String((body && (body.error || body.errorNullable || body.failureMessage)) || '').trim();
-    } catch (err) {}
-    pushed = answer.ok && !refusal;
-    if (!answer.ok || refusal) {
-      return json({
-        configured: true,
-        started: false,
-        error: 'Kaggle refused the run: ' + (refusal || said),
-        said,
-      }, refusal ? 429 : 502);
+  const attempt = await pushKernel(auth, body);
+  said = attempt.said;
+  pushed = attempt.ok;
+  if (!attempt.ok) {
+    if (!attempt.reached) {
+      return json({ configured: true, started: false, error: 'Could not reach Kaggle: ' + attempt.said }, 502);
     }
-  } catch (err) {
-    return json({ configured: true, started: false, error: 'Could not reach Kaggle: ' + (err && err.message) }, 502);
+    return json({
+      configured: true,
+      started: false,
+      error: 'Kaggle refused the run: ' + (attempt.refusal || attempt.said),
+      said: attempt.said,
+    }, attempt.refusal ? 429 : 502);
   }
 
   // What Kaggle actually stored for the version just written: the pull is the copy a run

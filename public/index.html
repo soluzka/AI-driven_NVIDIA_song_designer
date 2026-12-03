@@ -1476,6 +1476,17 @@ setTimeout(step,400);
         <div class="ad-slot-body" id="adSlotBody"></div>
     </aside>
 
+    <!-- The page's own cookie notice: one choice, stored in this browser. -->
+    <div class="cookie-banner" id="cookieBanner" role="dialog" aria-live="polite" hidden>
+        <span>This page keeps your searches and clicks in this browser so the counters survive a
+            reload. No advertising cookies are set. Accept remembers that; Decline keeps the page
+            working with only what a search needs.</span>
+        <div class="cookie-choices">
+            <button class="cookie-btn primary" type="button" onclick="chooseCookies(true)">Accept</button>
+            <button class="cookie-btn" type="button" onclick="chooseCookies(false)">Decline</button>
+        </div>
+    </div>
+
     <!-- Toasts -->
     <div class="toast-container" id="toastContainer"></div>
 

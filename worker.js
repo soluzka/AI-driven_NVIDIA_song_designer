@@ -738,6 +738,11 @@ async function startGpu(request, env, url) {
     // Save & Run All starts a session; Quick Save writes the next version and queues
     // nothing, which is what a press can do while this kernel already has a run queued.
     kernelExecutionType: 'SAVE_AND_RUN_ALL',
+    // Kaggle's own SDK documents this one scheduling field: "Sets the execution
+    // priority of this kernel session request when queued, lower is better (10 will get
+    // run before 100). Only allowed for certain clients." It is sent only on a forced
+    // press, so a normal press speaks to Kaggle exactly as before.
+    ...(force ? { priority: 10 } : {}),
     isPrivate: true,
     enableGpu: true,
     // T4 x2 is the only free GPU Kaggle hands out: the P100 was retired on

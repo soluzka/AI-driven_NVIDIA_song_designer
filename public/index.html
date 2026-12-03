@@ -8014,6 +8014,13 @@ setTimeout(step,400);
         let gptEnabled = false;
         let gptCount = 0;
 
+        // Two keys from the versions that closed the slot for good: nothing reads
+        // them now, so they are removed instead of sitting in this browser.
+        try {
+            localStorage.removeItem('adsHidden');
+            localStorage.removeItem('adsCollection');
+        } catch (err) {}
+
         function loadAdSense(client) {
             if (adSenseRequested) return;
             adSenseRequested = true;

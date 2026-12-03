@@ -1842,7 +1842,9 @@ async function noteSearchableTotal(env, count) {
 async function withSearchableTotal(env, library, meta) {
   if (!library) return library;
   const searchable = searchableFromMeta(meta || await readIndexMeta(env));
-  if (searchable) library.total_videos = searchable;
+  // A searchable count below the library is the snapshot lagging behind the videos
+  // it has not been rebuilt with yet: it can lift the figure, never lower it.
+  if (searchable > Number(library.total_videos || 0)) library.total_videos = searchable;
   return library;
 }
 
@@ -2369,9 +2371,10 @@ async function searchIndex(env, url, ctx, knownMeta) {
     if (searchableFromMeta(meta) !== rows.length) {
       await noteSearchableTotal(env, rows.length);
     }
-    // The figure beside "matches" is what a search can return, so it counts the
-    // overlay rows this search can already answer with.
-    if (rows.length) library.total_videos = rows.length;
+    // The figure beside "matches" is what a search can return, and a snapshot that
+    // has not been rebuilt yet is behind the videos D1 already holds: it can lift
+    // the figure, never lower it.
+    if (rows.length) library.total_videos = Math.max(Number(library.total_videos || 0), rows.length);
     // Clicks since the last build, so a video people are clicking is where it belongs.
     const answer = searchSnapshot({ rows }, terms, limit, offset, clickBoostsFromMeta(meta));
     if (logging) {
@@ -2819,12 +2822,19 @@ async function recordClick(env, request) {
     return json({ ok: true, duplicate: true, library: statsFromDoc(doc) });
   }
 
-  doc.c += 1;
-  doc.ids.push(eventId);
-  const stored = await writeCounters(env, doc);
-  if (!stored) {
+  // The click is added by the database in one statement, not by writing the whole
+  // document back: two clicks on two isolates each wrote the other's older total,
+  // and the count then fell back on the next read.
+  const bumped = await bumpD1Counter(env, 'total_clicks', 1, statsFromDoc(doc));
+  if (!bumped) {
     // Nothing was counted: the page keeps the click and sends it again.
     return json({ ok: false, queued: true, library: null });
+  }
+  doc.ids.push(eventId);
+  doc.c = Math.max(doc.c, bumped.total_clicks);
+  const stored = await writeCounters(env, doc);
+  if (!stored) {
+    console.error('[stats] the click was counted but its KV cache was not written');
   }
 
   // The snapshot is ordered by clicks; waiting for the daily full pass would leave a
@@ -3147,6 +3157,74 @@ async function bumpVideoTotal(env, added) {
   } catch (err) { /* the library still grew; the page adds what it found */ }
 }
 
+// The database adds to the counter itself, in one statement. Two searches answered
+// by two isolates used to read the same document, each add one, and each write the
+// whole document back, so the second write erased the first - which is what made a
+// count fall back on the next read. The KV copy is written beside it as a cache,
+// and a value already in the cache is never lowered.
+async function bumpD1Counter(env, field, amount, seed) {
+  if (!env.DB) return null;
+  const column = field === 'total_videos' || field === 'total_searches' || field === 'total_clicks'
+    ? field : '';
+  if (!column) return null;
+  const v = Number(seed && seed.total_videos) || 0;
+  const s = Number(seed && seed.total_searches) || 0;
+  const c = Number(seed && seed.total_clicks) || 0;
+  try {
+    const results = await env.DB.batch([
+      env.DB.prepare(
+        'INSERT OR IGNORE INTO library_stats (id, total_videos, total_searches, total_clicks) '
+        + 'VALUES (1, ?, ?, ?)'
+      ).bind(v, s, c),
+      // A counter below the cache has drifted, so it is raised to the cache first: the
+      // increment then lands on top of what the page was already showing.
+      env.DB.prepare(
+        'UPDATE library_stats SET total_videos = ? WHERE id = 1 AND total_videos < ?'
+      ).bind(v, v),
+      env.DB.prepare(
+        'UPDATE library_stats SET total_searches = ? WHERE id = 1 AND total_searches < ?'
+      ).bind(s, s),
+      env.DB.prepare(
+        'UPDATE library_stats SET total_clicks = ? WHERE id = 1 AND total_clicks < ?'
+      ).bind(c, c),
+      env.DB.prepare('UPDATE library_stats SET ' + column + ' = ' + column + ' + ? WHERE id = 1')
+        .bind(amount),
+      env.DB.prepare(
+        'SELECT total_videos, total_searches, total_clicks FROM library_stats WHERE id = 1'
+      ),
+    ]);
+    const last = results && results[results.length - 1];
+    const row = last && (last.results || [])[0];
+    if (!row) return null;
+    return {
+      total_videos: Number(row.total_videos) || 0,
+      total_searches: Number(row.total_searches) || 0,
+      total_clicks: Number(row.total_clicks) || 0,
+    };
+  } catch (err) {
+    return null;
+  }
+}
+
+// One read of the three totals D1 keeps. The KV document beside them is a cache:
+// a search or a click counted on another isolate used to write its own stale copy
+// over the others, which is what made a count fall back.
+async function d1Totals(env) {
+  if (!env.DB) return null;
+  try {
+    const row = await env.DB.prepare(
+      'SELECT total_videos, total_searches, total_clicks FROM library_stats WHERE id = 1'
+    ).first();
+    return {
+      total_videos: Number(row && row.total_videos) || 0,
+      total_searches: Number(row && row.total_searches) || 0,
+      total_clicks: Number(row && row.total_clicks) || 0,
+    };
+  } catch (err) {
+    return null;
+  }
+}
+
 // Raise the stored total to the shipped index, never lower it: a counter below what is
 // served has drifted, a counter above it has counted new rows. The comparison is inside
 // the statement, so two isolates rebasing at once cannot undo each other.
@@ -3231,16 +3309,19 @@ async function readStatsUnsafe(env, counters) {
     }
   }
   const shipped = await shippedCount(env);
-  let stored = await d1Videos(env);
+  const live = await d1Totals(env);
+  let stored = live ? live.total_videos : await d1Videos(env);
   const exact = await exactVideoTotal(env, shipped);
   if (exact) stored = exact;
   if (shipped > stored) {
     await rebaseVideoTotal(env, shipped);
   }
+  // D1 holds the totals and KV caches them: the larger of the two is what happened,
+  // because a counter only ever climbs and a cached copy can only be behind.
   return {
     total_videos: Math.max(doc.v, shipped, stored),
-    total_searches: Number(doc.s) || 0,
-    total_clicks: Number(doc.c) || 0,
+    total_searches: Math.max(Number(doc.s) || 0, live ? live.total_searches : 0),
+    total_clicks: Math.max(Number(doc.c) || 0, live ? live.total_clicks : 0),
   };
 }
 
@@ -3409,7 +3490,7 @@ async function indexTotals(env) {
   }
 }
 
-// One read and one write in KV, whatever is being counted.
+// One atomic statement in D1 plus one cache write in KV, whatever is being counted.
 async function bumpStats(env, field, amount) {
   const doc = await readCounters(env);
   if (!doc.v && !doc.s && !doc.c) {
@@ -3418,6 +3499,21 @@ async function bumpStats(env, field, amount) {
     doc.s = seeded.total_searches;
     doc.c = seeded.total_clicks;
   }
+  const after = await bumpD1Counter(env, field, amount, {
+    total_videos: doc.v, total_searches: doc.s, total_clicks: doc.c,
+  });
+  if (after) {
+    const merged = {
+      ...doc,
+      v: Math.max(doc.v, after.total_videos),
+      s: Math.max(doc.s, after.total_searches),
+      c: Math.max(doc.c, after.total_clicks),
+    };
+    await writeCounters(env, merged);
+    return statsFromDoc(merged);
+  }
+  // D1 refused: the count still moves in the KV cache, so a page read while the
+  // database is over its daily allowance still sees its searches run up.
   if (field === 'total_videos') doc.v += amount;
   else if (field === 'total_searches') doc.s += amount;
   else if (field === 'total_clicks') doc.c += amount;

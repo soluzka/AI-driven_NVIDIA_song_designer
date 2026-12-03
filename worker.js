@@ -379,9 +379,9 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     'import os, runpy, sys',
     '',
     "CODE = ''",
-    "for _cand in ('/kaggle/input/" + codeDataset.split('/')[1] + "/repo',
-    "              '/kaggle/input/datasets/" + codeDataset + "',
-    "              '/kaggle/input/" + codeDataset.split('/')[1] + "'):",
+    "for _cand in ('/kaggle/input/" + codeDataset.split('/')[1] + "/repo',"
+      + " '/kaggle/input/datasets/" + codeDataset + "',"
+      + " '/kaggle/input/" + codeDataset.split('/')[1] + "'):",
     "    if os.path.isfile(os.path.join(_cand, 'public', 'song_gpu_offline.py')):",
     "        CODE = _cand",
     "        break",

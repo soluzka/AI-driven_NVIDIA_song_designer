@@ -551,6 +551,21 @@ async function kaggleQuota(auth) {
   }
 }
 
+// Deleting a kernel the run never started: Kaggle counts batch GPU sessions, and a
+// version that has had no machine for hours takes a slot while never running. The
+// script is generated here on every start, so the kernel costs nothing to drop and
+// the next push recreates it. A refused delete is not fatal - the push still runs.
+async function kaggleDiscard(auth) {
+  try {
+    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/delete/'
+      + encodeURIComponent(auth.handle) + '/' + GPU_SLUG,
+      { method: 'DELETE', headers: { authorization: auth.header } });
+    return answer.ok;
+  } catch (err) {
+    return false;
+  }
+}
+
 // The reason a run ended, in Kaggle's words. The status answer names the state but
 // not always the cause, and the cause is what a visitor needs, so the kernel's own
 // log is read when the failure text is empty.
@@ -782,6 +797,15 @@ async function startGpu(request, env, url) {
     }
   }
 
+  // A run that was accepted and never got a card is stale, and it holds one of
+  // Kaggle's two batch GPU session slots until it ends or is deleted. Clearing it
+  // here is what keeps a press from queueing behind a session that never starts.
+  let discarded = false;
+  if (seen.refused) {
+    discarded = await kaggleDiscard(auth);
+    if (discarded) await remember('gpu:started_at', '0');
+  }
+
   const body = {
     slug: auth.handle + '/' + GPU_SLUG,
     newTitle: 'song gpu pool',
@@ -839,6 +863,7 @@ async function startGpu(request, env, url) {
     configured: true,
     started: Boolean(pushed),
     guard,
+    discarded,
     note: 'The GPU boots, runs the song service, opens a tunnel and joins the pool. It shows up here '
       + 'when it reports the model loaded, which takes a few minutes on a fresh machine.',
     said,

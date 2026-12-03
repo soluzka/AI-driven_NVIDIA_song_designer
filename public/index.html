@@ -8096,10 +8096,27 @@ setTimeout(step,400);
             remixMode = 'open';
             renderRemixShell();
         }
+        let remixStep = null;
+        let remixPaused = false;
         function stopRemixCards() {
             if (remixTimer) { clearInterval(remixTimer); remixTimer = null; }
+            remixPaused = false;
+            remixStep = null;
             remixCurrent = null;
             renderRemixShell();
+        }
+        // The player holds the clock: a card that kept counting while a video
+        // played came back on a different song than the one it left.
+        function pauseRemixCards() {
+            if (!remixTimer) return;
+            clearInterval(remixTimer);
+            remixTimer = null;
+            remixPaused = true;
+        }
+        function resumeRemixCards() {
+            if (!remixPaused || !remixStep) return;
+            remixPaused = false;
+            remixTimer = setInterval(remixStep, 12000);
         }
         function showRemixCard(video, number, total) {
             const card = document.getElementById('remixCard');
@@ -8158,22 +8175,24 @@ setTimeout(step,400);
             if (!results.length) return;
             remixIndex = 0;
             remixMode = 'open';
-            const step = () => {
+            remixStep = () => {
                 const video = results[remixIndex % results.length];
                 remixIndex += 1;
                 showRemixCard(video, remixIndex, results.length);
             };
-            step();
-            remixTimer = setInterval(step, 12000);
+            remixStep();
+            remixTimer = setInterval(remixStep, 12000);
         }
 
         function openPlayer(url, title, desc, thumbnail) {
             recordClick(url, title);
             // The player is an overlay, so the card steps aside to its tab rather
             // than being torn down: the list of matches is still there, on the
-            // same song, once the player closes.
+            // same song, once the player closes. The clock stops with it, so the
+            // song it left is the song it comes back on.
             remixParked = remixMode === 'open';
-            if (remixTimer && remixParked) {
+            pauseRemixCards();
+            if (remixCurrent && remixParked) {
                 remixMode = 'minimised';
                 renderRemixShell();
             }
@@ -8528,12 +8547,14 @@ setTimeout(step,400);
             stopRemixAudio();
             if (window._remixStopVisuals) { window._remixStopVisuals(); window._remixStopVisuals = null; }
             playerOpenedAt = 0;
-            // The card the player pushed aside comes back, where it left off.
-            if (remixParked && remixTimer) {
+            // The card the player pushed aside comes back, where it left off,
+            // and the 12-second cycle starts again from that same song.
+            if (remixParked) {
                 remixMode = 'open';
                 renderRemixShell();
             }
             remixParked = false;
+            resumeRemixCards();
         }
 
         // Escape closes the player too: an embed that refuses to load can

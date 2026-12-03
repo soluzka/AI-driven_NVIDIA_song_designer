@@ -612,9 +612,20 @@ def start_tunnel(extra_args):
         if found:
             url = found[-1]
             try:
-                with urllib.request.urlopen(url + '/health', timeout=8) as answer:
+                # A named tunnel is the hard part; the service behind it may still be
+                # warming. Asking without a User-Agent got the request refused by the
+                # edge, and that refusal was read here as "no tunnel", which threw away
+                # a working address and started another cloudflared instead.
+                probe = urllib.request.Request(url + '/health',
+                                               headers={'user-agent': 'song-gpu-boot/1'})
+                with urllib.request.urlopen(probe, timeout=8) as answer:
                     if answer.status == 200:
                         break
+            except urllib.error.HTTPError as exc:
+                # An HTTP answer at all proves the tunnel is routing: keep the address
+                # and let the join retry until the service answers.
+                say('the tunnel answered /health with', exc.code, '- keeping', url)
+                break
             except Exception:
                 url = ''
         # A process that has already ended will never print the address: waiting

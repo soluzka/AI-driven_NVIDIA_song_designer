@@ -1,33 +1,14 @@
-// Where the download backend lives.
-//
-// Empty means this page's own origin, which is what the desktop app wants: it
-// serves both the page and /api/download on 127.0.0.1:5001.
-//
-// The deployed copy of this page is served from Cloudflare, which cannot run
-// yt-dlp. Rather than sending every visitor through a hosted downloader, the
-// page asks the desktop app on the same machine: a browser is allowed to reach
-// http://127.0.0.1 from an https page, and the app answers CORS for any origin.
-// So the download button works on the deployed site whenever the app is running
-// there, and falls back to opening the video's original page when it is not.
-//
-// Point this somewhere else only to use a separate downloader service (no
-// trailing slash):
-//
-//   window.DOWNLOAD_API = 'https://dl.example.com';
-//
-//
-// On another device - a Surface, a phone - 127.0.0.1 is that device, not this
-// PC. A page the app itself serves (localhost or a LAN address) therefore
-// downloads from its own origin: the app answers /api/download there. Only a
-// page served from somewhere else has to be pointed back at this PC.
-const _onLocalMachine = /^(127\.|localhost$|\[::1\]$)/.test(location.hostname);
-const _onLocalNetwork = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
-window.DOWNLOAD_API = (_onLocalMachine || _onLocalNetwork) ? '' : 'http://127.0.0.1:5001';
-
-// Advertising: paste the publisher's own client and unit, or a network's https tag.
-// Nothing is requested until one of them is set; empty keeps the slot closed.
+// Advertising. This is what the slot renders, in order of preference:
+//   ADS_TAG    a network's own https tag URL, shown as a frame;
+//   ADS_CLIENT plus ADS_UNITS  your AdSense publisher id and 10-digit unit ids;
+//   ADS_PATH   a Google Ad Manager ad unit path.
+// The path below is Google's own demo unit, /21775744923/example/fixed-size-banner,
+// so a real test ad renders before any account exists. It is not yours: replace it
+// with your network's unit path, or fill in your AdSense ids, before expecting it
+// to be attributed to you.
 window.ADS_CLIENT = '';
-window.ADS_SLOT = '';
+window.ADS_UNITS = ['0000000000'];
+window.ADS_PATH = '/21775744923/example/fixed-size-banner';
 window.ADS_TAG = '';
 
 // Where the song service lives, when not on this origin.

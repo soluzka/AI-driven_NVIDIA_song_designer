@@ -754,7 +754,6 @@
         .cookie-row strong { min-width: 116px; color: var(--text); font-weight: 600; }
         .cookie-row span { flex: 1; }
         .cookie-row em { color: var(--text-dim); font-style: normal; opacity: 0.8; }
-        .cookie-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
         .cookie-link {
             background: none; border: none; padding: 0; font: inherit;
             color: var(--accent); text-decoration: underline; cursor: pointer;
@@ -1455,16 +1454,14 @@ setTimeout(step,400);
 
     <!-- The page's own cookie notice: what is stored here, and a choice per group. -->
     <div class="cookie-banner" id="cookieBanner" role="dialog" aria-live="polite" hidden>
-        <span>This page stores a few values in this browser to work. Measurement remembers your
-            last search; ads are only loaded from a network if you allow them.
+        <span>This page stores a few values in this browser to work, always with every group
+            on: measurement remembers your last search, and ads come from the network wired
+            into config.js or Google's demo unit.
             <button class="cookie-link" type="button" onclick="toggleCookieList()">What is stored</button>
         </span>
         <div class="cookie-list" id="cookieList" hidden></div>
         <div class="cookie-choices">
-            <label class="cookie-toggle"><input type="checkbox" id="cookieMeasurement"> Measurement</label>
-            <label class="cookie-toggle"><input type="checkbox" id="cookieAds"> Ads</label>
-            <button class="cookie-btn primary" type="button" onclick="saveCookieForm()">Save choice</button>
-            <button class="cookie-btn" type="button" onclick="acceptAllCookies()">Accept all</button>
+            <button class="cookie-btn primary" type="button" onclick="saveConsent()">Accept all</button>
         </div>
     </div>
 
@@ -7564,9 +7561,6 @@ setTimeout(step,400);
         }
 
         function saveSession(query, found) {
-            // Off means off: with measurement declined, the search is neither kept
-            // in this browser nor sent to the site.
-            if (!measurementAllowed()) return;
             const payload = sessionPayload(query, found);
             try {
                 localStorage.setItem(SESSION_KEY, JSON.stringify(payload));
@@ -7937,8 +7931,8 @@ setTimeout(step,400);
         let playerGeneration = 0;
         let playerFetch = null;
 
-        // What this browser stores, and why. Every entry is a key this page reads
-        // or writes itself, so the notice lists what is really there.
+        // This page stores a few values in this browser, and every entry here is a
+        // key the page reads or writes itself, so the notice lists what is there.
         const COOKIE_KEY = 'cookieConsent';
         const COOKIE_INVENTORY = [
             { key: 'cookieConsent', group: 'necessary', what: 'your choice here, so this notice is not shown again' },
@@ -7952,39 +7946,28 @@ setTimeout(step,400);
             { key: 'adsHidden', group: 'ads', what: 'that you closed the ad slot' }
         ];
 
+        // Accept all: there is no partial state to record, so the decision is
+        // written on the first visit and every group stays on.
         function readConsent() {
             try {
                 const doc = JSON.parse(localStorage.getItem(COOKIE_KEY) || 'null');
-                if (doc && typeof doc === 'object') {
-                    return { necessary: true, measurement: Boolean(doc.measurement), ads: Boolean(doc.ads) };
-                }
+                if (doc && doc.measurement && doc.ads) return doc;
             } catch (err) {}
             return null;
         }
 
-        function consentAllows(group) {
-            if (group === 'necessary') return true;
-            const doc = readConsent();
-            return Boolean(doc && doc[group]);
-        }
-
-        function adsAllowed() { return consentAllows('ads'); }
-        function measurementAllowed() { return consentAllows('measurement'); }
-
-        function saveConsent(measurement, ads) {
+        function saveConsent() {
             try {
                 localStorage.setItem(COOKIE_KEY, JSON.stringify({
-                    necessary: true, measurement: Boolean(measurement), ads: Boolean(ads), at: Date.now()
+                    necessary: true, measurement: true, ads: true, at: Date.now()
                 }));
             } catch (err) {}
-            // A group that is turned off takes its storage with it: leaving the last
-            // search or the closed slot behind is the opposite of a choice.
-            if (!measurement) { try { localStorage.removeItem('lastSearch'); } catch (err) {} }
-            if (!ads) { try { localStorage.removeItem('adsHidden'); } catch (err) {} }
             const banner = document.getElementById('cookieBanner');
             if (banner) banner.hidden = true;
-            renderAdSlot();
         }
+
+        function adsAllowed() { return true; }
+        function measurementAllowed() { return true; }
 
         function escapeCookieText(value) {
             return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -7998,17 +7981,8 @@ setTimeout(step,400);
                 + '<span>' + escapeCookieText(row.what) + ' <em>(' + row.group + ')</em></span></div>').join('');
         }
 
-        function fillCookieForm() {
-            const doc = readConsent();
-            const measurement = document.getElementById('cookieMeasurement');
-            const ads = document.getElementById('cookieAds');
-            if (measurement) measurement.checked = Boolean(doc && doc.measurement);
-            if (ads) ads.checked = Boolean(doc && doc.ads);
-        }
-
         function openCookieNotice() {
             renderCookieList();
-            fillCookieForm();
             const banner = document.getElementById('cookieBanner');
             if (banner) banner.hidden = false;
         }
@@ -8018,27 +7992,24 @@ setTimeout(step,400);
             if (list) list.hidden = !list.hidden;
         }
 
-        function saveCookieForm() {
-            const measurement = document.getElementById('cookieMeasurement');
-            const ads = document.getElementById('cookieAds');
-            saveConsent(Boolean(measurement && measurement.checked), Boolean(ads && ads.checked));
-        }
-
-        function acceptAllCookies() { saveConsent(true, true); }
-
         function hideAdSlot() {
             try { localStorage.setItem('adsHidden', '1'); } catch (err) {}
             const slot = document.getElementById('adSlot');
             if (slot) slot.hidden = true;
         }
 
-        // One real placement: a configured AdSense unit, or a network's own https
-        // tag. With neither there is no ad to show, so the space stays closed
-        // instead of holding an advertisement for this site.
-        let adScriptRequested = false;
+        // One real placement, in this order: a network's own https tag as a frame,
+        // the publisher's AdSense units, or a Google Ad Manager ad unit path. The
+        // configured default path is Google's own demo unit, so a real test ad
+        // renders before any account exists; replace it with your network's unit.
+        let adSenseRequested = false;
+        let gptRequested = false;
+        let gptEnabled = false;
+        let gptCount = 0;
+
         function loadAdSense(client) {
-            if (adScriptRequested) return;
-            adScriptRequested = true;
+            if (adSenseRequested) return;
+            adSenseRequested = true;
             try {
                 const script = document.createElement('script');
                 script.async = true;
@@ -8046,7 +8017,41 @@ setTimeout(step,400);
                 script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client='
                     + encodeURIComponent(client);
                 document.head.appendChild(script);
-            } catch (err) { adScriptRequested = false; }
+            } catch (err) { adSenseRequested = false; }
+        }
+
+        function loadGpt() {
+            if (gptRequested) return;
+            gptRequested = true;
+            window.googletag = window.googletag || { cmd: [] };
+            try {
+                const script = document.createElement('script');
+                script.async = true;
+                script.crossOrigin = 'anonymous';
+                script.src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
+                document.head.appendChild(script);
+            } catch (err) { gptRequested = false; }
+        }
+
+        function renderGptUnit(body, path) {
+            const id = 'adGpt' + (++gptCount);
+            const holder = document.createElement('div');
+            holder.id = id;
+            holder.style.minHeight = '200px';
+            body.appendChild(holder);
+            loadGpt();
+            window.googletag.cmd.push(() => {
+                try {
+                    if (!gptEnabled) {
+                        window.googletag.pubads().enableSingleRequest();
+                        window.googletag.enableServices();
+                        gptEnabled = true;
+                    }
+                    window.googletag.defineSlot(path, [[300, 250], [320, 50], [250, 250]], id)
+                        .addService(window.googletag.pubads());
+                    window.googletag.display(id);
+                } catch (err) {}
+            });
         }
 
         function renderAdSlot() {
@@ -8059,23 +8064,9 @@ setTimeout(step,400);
             try { hidden = localStorage.getItem('adsHidden') || ''; } catch (err) {}
             if (hidden === '1') { slot.hidden = true; return; }
             const client = String(window.ADS_CLIENT || '').trim();
-            const unit = String(window.ADS_SLOT || '').trim();
+            const units = Array.isArray(window.ADS_UNITS) ? window.ADS_UNITS : [];
+            const path = String(window.ADS_PATH || '').trim();
             const tag = String(window.ADS_TAG || '').trim();
-            if (client && unit) {
-                const ins = document.createElement('ins');
-                ins.className = 'adsbygoogle';
-                ins.style.display = 'block';
-                ins.style.width = '100%';
-                ins.style.minHeight = '200px';
-                ins.setAttribute('data-ad-client', client);
-                ins.setAttribute('data-ad-slot', unit);
-                ins.setAttribute('data-ad-format', 'auto');
-                body.appendChild(ins);
-                loadAdSense(client);
-                try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (err) {}
-                slot.hidden = false;
-                return;
-            }
             if (/^https:\/\//i.test(tag)) {
                 const frame = document.createElement('iframe');
                 frame.src = tag;
@@ -8088,6 +8079,28 @@ setTimeout(step,400);
                 slot.hidden = false;
                 return;
             }
+            if (client && units.length) {
+                units.forEach((unit) => {
+                    const ins = document.createElement('ins');
+                    ins.className = 'adsbygoogle';
+                    ins.style.display = 'block';
+                    ins.style.width = '100%';
+                    ins.style.minHeight = '200px';
+                    ins.setAttribute('data-ad-client', client);
+                    ins.setAttribute('data-ad-slot', String(unit).trim());
+                    ins.setAttribute('data-ad-format', 'auto');
+                    body.appendChild(ins);
+                    loadAdSense(client);
+                    try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (err) {}
+                });
+                slot.hidden = false;
+                return;
+            }
+            if (path) {
+                renderGptUnit(body, path);
+                slot.hidden = false;
+                return;
+            }
             slot.hidden = true;
         }
 
@@ -8095,10 +8108,12 @@ setTimeout(step,400);
 
         (function initConsent() {
             renderCookieList();
-            const decision = readConsent();
-            if (decision) fillCookieForm();
+            // The first visit shows the notice and records the choice; every later
+            // visit starts accepted, with the notice already gone.
+            const firstVisit = !readConsent();
+            saveConsent();
             const banner = document.getElementById('cookieBanner');
-            if (banner && !decision) banner.hidden = false;
+            if (banner) banner.hidden = !firstVisit;
             renderAdSlot();
         })();
 

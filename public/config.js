@@ -24,6 +24,12 @@ const _onLocalMachine = /^(127\.|localhost$|\[::1\]$)/.test(location.hostname);
 const _onLocalNetwork = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
 window.DOWNLOAD_API = (_onLocalMachine || _onLocalNetwork) ? '' : 'http://127.0.0.1:5001';
 
+// Advertising: paste the publisher's own client and unit, or a network's https tag.
+// Nothing is requested until one of them is set; empty keeps the slot closed.
+window.ADS_CLIENT = '';
+window.ADS_SLOT = '';
+window.ADS_TAG = '';
+
 // Where the song service lives, when not on this origin.
 //
 // Same reasoning as above: song_service/app.py runs ACE-Step and the lyric model

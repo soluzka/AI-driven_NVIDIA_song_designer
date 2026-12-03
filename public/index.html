@@ -724,47 +724,8 @@
             padding: 8px 16px; font-size: 12px; font-weight: 600; cursor: pointer;
         }
         .player-poster-open:hover { background: rgba(255,255,255,0.26); }
-        /* A pre-roll panel over the picture: the ad covers the frame, and the
-           skip button becomes usable once the count is done. */
-        .player-ad {
-            position: absolute; inset: 0; z-index: 5;
-            display: flex; flex-direction: column; align-items: center; justify-content: center;
-            gap: 10px; padding: 24px; text-align: center;
-            background: var(--surface2); color: var(--text);
-        }
-        .player-ad-label {
-            font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
-            color: var(--text-dim);
-        }
-        .player-ad-title { font-size: 18px; font-weight: 600; }
-        .player-ad-body { font-size: 13px; color: var(--text-dim); max-width: 420px; line-height: 1.5; }
-        /* A house creative, laid out like a display unit: this site's own ad for the
-           Song designer, so the space looks and clicks like an ad until a real unit
-           is configured. The Ad label stays on it either way. */
-        .ad-creative {
-            display: block; text-align: left; border-radius: 10px; padding: 10px 12px;
-            border: 1px solid var(--border);
-            background: linear-gradient(160deg, rgba(118,185,0,0.12), transparent 65%);
-        }
-        .ad-creative-label {
-            font-size: 10px; letter-spacing: 0.10em; text-transform: uppercase;
-            color: var(--text-dim); opacity: 0.85;
-        }
-        .ad-creative-title { margin-top: 6px; font-size: 15px; font-weight: 700; color: var(--text); }
-        .ad-creative-body { margin-top: 4px; font-size: 12px; line-height: 1.45; color: var(--text-dim); }
-        .ad-creative-cta {
-            margin-top: 10px; padding: 7px 14px; border-radius: 999px; border: none;
-            background: var(--accent); color: #0b0f0a; font-size: 12px; font-weight: 700;
-            cursor: pointer;
-        }
-        .player-ad-skip {
-            margin-top: 6px; padding: 10px 18px; border-radius: 999px;
-            border: 1px solid var(--border); background: var(--surface); color: var(--text);
-            font-size: 13px; font-weight: 600; cursor: pointer;
-        }
-        .player-ad-skip:disabled { opacity: 0.6; cursor: default; }
-        /* One ad slot, low on the right. No ad network is wired in: until one is,
-           the space holds a note rather than an empty rectangle. */
+        /* One ad slot, low on the right. It stays closed until a publisher id
+           and unit, or a network's own tag, is set in config.js. */
         .ad-slot {
             position: fixed; right: 16px; bottom: 88px; z-index: 40;
             width: 260px; padding: 12px 14px 14px;
@@ -783,6 +744,22 @@
             position: absolute; top: 4px; right: 6px; background: none; border: none;
             color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer;
         }
+        /* The notice's stored-key inventory and its per-group choices. */
+        .cookie-list {
+            flex-basis: 100%; max-height: 190px; overflow: auto;
+            border-top: 1px solid var(--border); padding-top: 8px;
+        }
+        .cookie-list[hidden] { display: none; }
+        .cookie-row { display: flex; gap: 10px; padding: 3px 0; font-size: 11px; }
+        .cookie-row strong { min-width: 116px; color: var(--text); font-weight: 600; }
+        .cookie-row span { flex: 1; }
+        .cookie-row em { color: var(--text-dim); font-style: normal; opacity: 0.8; }
+        .cookie-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
+        .cookie-link {
+            background: none; border: none; padding: 0; font: inherit;
+            color: var(--accent); text-decoration: underline; cursor: pointer;
+        }
+        .cookie-settings { position: fixed; left: 16px; bottom: 12px; z-index: 55; }
         /* The cookie notice is the page's own: it stores one choice in this browser. */
         .cookie-banner {
             position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
@@ -1476,16 +1453,22 @@ setTimeout(step,400);
         <div class="ad-slot-body" id="adSlotBody"></div>
     </aside>
 
-    <!-- The page's own cookie notice: one choice, stored in this browser. -->
+    <!-- The page's own cookie notice: what is stored here, and a choice per group. -->
     <div class="cookie-banner" id="cookieBanner" role="dialog" aria-live="polite" hidden>
-        <span>This page keeps your searches and clicks in this browser so the counters survive a
-            reload. No advertising cookies are set. Accept remembers that; Decline keeps the page
-            working with only what a search needs.</span>
+        <span>This page stores a few values in this browser to work. Measurement remembers your
+            last search; ads are only loaded from a network if you allow them.
+            <button class="cookie-link" type="button" onclick="toggleCookieList()">What is stored</button>
+        </span>
+        <div class="cookie-list" id="cookieList" hidden></div>
         <div class="cookie-choices">
-            <button class="cookie-btn primary" type="button" onclick="chooseCookies(true)">Accept</button>
-            <button class="cookie-btn" type="button" onclick="chooseCookies(false)">Decline</button>
+            <label class="cookie-toggle"><input type="checkbox" id="cookieMeasurement"> Measurement</label>
+            <label class="cookie-toggle"><input type="checkbox" id="cookieAds"> Ads</label>
+            <button class="cookie-btn primary" type="button" onclick="saveCookieForm()">Save choice</button>
+            <button class="cookie-btn" type="button" onclick="acceptAllCookies()">Accept all</button>
         </div>
     </div>
+
+    <button class="cookie-settings cookie-link" type="button" onclick="openCookieNotice()">Cookie settings</button>
 
     <!-- Toasts -->
     <div class="toast-container" id="toastContainer"></div>
@@ -7581,6 +7564,9 @@ setTimeout(step,400);
         }
 
         function saveSession(query, found) {
+            // Off means off: with measurement declined, the search is neither kept
+            // in this browser nor sent to the site.
+            if (!measurementAllowed()) return;
             const payload = sessionPayload(query, found);
             try {
                 localStorage.setItem(SESSION_KEY, JSON.stringify(payload));
@@ -7951,21 +7937,94 @@ setTimeout(step,400);
         let playerGeneration = 0;
         let playerFetch = null;
 
-        // The cookie choice and the ad slot are this page's own: one value each in
-        // this browser. Nothing here reads or writes a cookie, and no ad network is
-        // connected - the slot and the pre-roll are house panels until one is.
-        function adsAllowed() {
-            try { return localStorage.getItem('cookieChoice') !== 'decline'; } catch (err) { return true; }
+        // What this browser stores, and why. Every entry is a key this page reads
+        // or writes itself, so the notice lists what is really there.
+        const COOKIE_KEY = 'cookieConsent';
+        const COOKIE_INVENTORY = [
+            { key: 'cookieConsent', group: 'necessary', what: 'your choice here, so this notice is not shown again' },
+            { key: 'deviceKey', group: 'necessary', what: 'the key that authorises this device for playback and downloads' },
+            { key: 'songApi', group: 'necessary', what: 'the model address this browser last used' },
+            { key: 'edgeModelOff', group: 'necessary', what: 'whether the bundled model was switched off here' },
+            { key: 'syncCode', group: 'necessary', what: 'the code that pairs this browser with the site' },
+            { key: 'syncCodePrev', group: 'necessary', what: 'the previous pairing code, while a new one is saved' },
+            { key: 'syncPending', group: 'necessary', what: 'a saved search waiting to reach the site' },
+            { key: 'lastSearch', group: 'measurement', what: 'your last search, so it is still on the page next time' },
+            { key: 'adsHidden', group: 'ads', what: 'that you closed the ad slot' }
+        ];
+
+        function readConsent() {
+            try {
+                const doc = JSON.parse(localStorage.getItem(COOKIE_KEY) || 'null');
+                if (doc && typeof doc === 'object') {
+                    return { necessary: true, measurement: Boolean(doc.measurement), ads: Boolean(doc.ads) };
+                }
+            } catch (err) {}
+            return null;
         }
 
-        function chooseCookies(accepted) {
-            try { localStorage.setItem('cookieChoice', accepted ? 'accept' : 'decline'); } catch (err) {}
+        function consentAllows(group) {
+            if (group === 'necessary') return true;
+            const doc = readConsent();
+            return Boolean(doc && doc[group]);
+        }
+
+        function adsAllowed() { return consentAllows('ads'); }
+        function measurementAllowed() { return consentAllows('measurement'); }
+
+        function saveConsent(measurement, ads) {
+            try {
+                localStorage.setItem(COOKIE_KEY, JSON.stringify({
+                    necessary: true, measurement: Boolean(measurement), ads: Boolean(ads), at: Date.now()
+                }));
+            } catch (err) {}
+            // A group that is turned off takes its storage with it: leaving the last
+            // search or the closed slot behind is the opposite of a choice.
+            if (!measurement) { try { localStorage.removeItem('lastSearch'); } catch (err) {} }
+            if (!ads) { try { localStorage.removeItem('adsHidden'); } catch (err) {} }
             const banner = document.getElementById('cookieBanner');
             if (banner) banner.hidden = true;
-            const slot = document.getElementById('adSlot');
-            if (slot) slot.hidden = true;
-            if (accepted) showAdSlot();
+            renderAdSlot();
         }
+
+        function escapeCookieText(value) {
+            return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        }
+
+        function renderCookieList() {
+            const list = document.getElementById('cookieList');
+            if (!list) return;
+            list.innerHTML = COOKIE_INVENTORY.map((row) =>
+                '<div class="cookie-row"><strong>' + escapeCookieText(row.key) + '</strong>'
+                + '<span>' + escapeCookieText(row.what) + ' <em>(' + row.group + ')</em></span></div>').join('');
+        }
+
+        function fillCookieForm() {
+            const doc = readConsent();
+            const measurement = document.getElementById('cookieMeasurement');
+            const ads = document.getElementById('cookieAds');
+            if (measurement) measurement.checked = Boolean(doc && doc.measurement);
+            if (ads) ads.checked = Boolean(doc && doc.ads);
+        }
+
+        function openCookieNotice() {
+            renderCookieList();
+            fillCookieForm();
+            const banner = document.getElementById('cookieBanner');
+            if (banner) banner.hidden = false;
+        }
+
+        function toggleCookieList() {
+            const list = document.getElementById('cookieList');
+            if (list) list.hidden = !list.hidden;
+        }
+
+        function saveCookieForm() {
+            const measurement = document.getElementById('cookieMeasurement');
+            const ads = document.getElementById('cookieAds');
+            saveConsent(Boolean(measurement && measurement.checked), Boolean(ads && ads.checked));
+        }
+
+        function acceptAllCookies() { saveConsent(true, true); }
 
         function hideAdSlot() {
             try { localStorage.setItem('adsHidden', '1'); } catch (err) {}
@@ -7973,108 +8032,75 @@ setTimeout(step,400);
             if (slot) slot.hidden = true;
         }
 
-        (function initConsent() {
-            let choice = '';
-            try { choice = localStorage.getItem('cookieChoice') || ''; } catch (err) {
-                /* a browser that refuses storage shows the notice again */
-            }
-            const banner = document.getElementById('cookieBanner');
-            if (banner && !choice) banner.hidden = false;
-            showAdSlot();
-        })();
-
-        // The slot's creative: this site's own ad for the Song designer, built like a
-        // display unit. No ad network is connected here, so this panel is the only
-        // thing that ever paints, and nothing is requested from an ad company.
-        function houseAdHtml() {
-            return `
-                <div class="ad-creative">
-                    <div class="ad-creative-label">Ad &middot; this site</div>
-                    <div class="ad-creative-title">Turn any track into a song</div>
-                    <div class="ad-creative-body">The Song designer writes and renders a piece
-                        from what you found here, on your own machine.</div>
-                    <button class="ad-creative-cta" type="button">Open Song designer</button>
-                </div>`;
+        // One real placement: a configured AdSense unit, or a network's own https
+        // tag. With neither there is no ad to show, so the space stays closed
+        // instead of holding an advertisement for this site.
+        let adScriptRequested = false;
+        function loadAdSense(client) {
+            if (adScriptRequested) return;
+            adScriptRequested = true;
+            try {
+                const script = document.createElement('script');
+                script.async = true;
+                script.crossOrigin = 'anonymous';
+                script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client='
+                    + encodeURIComponent(client);
+                document.head.appendChild(script);
+            } catch (err) { adScriptRequested = false; }
         }
 
-        function wireAdCreative(container) {
-            const button = container && container.querySelector('.ad-creative-cta');
-            if (!button) return;
-            button.addEventListener('click', () => {
-                closePlayer();
-                if (typeof startLibrarySong === 'function') startLibrarySong();
-            });
-        }
-
-        // The slot beside the page: hidden when ads are turned off or were hidden here.
-        function showAdSlot() {
+        function renderAdSlot() {
             const slot = document.getElementById('adSlot');
-            if (!slot) return;
+            const body = document.getElementById('adSlotBody');
+            if (!slot || !body) return;
+            body.innerHTML = '';
+            if (!adsAllowed()) { slot.hidden = true; return; }
             let hidden = '';
             try { hidden = localStorage.getItem('adsHidden') || ''; } catch (err) {}
-            slot.hidden = !adsAllowed() || hidden === '1';
-            if (slot.hidden) return;
-            const body = document.getElementById('adSlotBody');
-            if (!body) return;
-            body.innerHTML = houseAdHtml();
-            wireAdCreative(body);
+            if (hidden === '1') { slot.hidden = true; return; }
+            const client = String(window.ADS_CLIENT || '').trim();
+            const unit = String(window.ADS_SLOT || '').trim();
+            const tag = String(window.ADS_TAG || '').trim();
+            if (client && unit) {
+                const ins = document.createElement('ins');
+                ins.className = 'adsbygoogle';
+                ins.style.display = 'block';
+                ins.style.width = '100%';
+                ins.style.minHeight = '200px';
+                ins.setAttribute('data-ad-client', client);
+                ins.setAttribute('data-ad-slot', unit);
+                ins.setAttribute('data-ad-format', 'auto');
+                body.appendChild(ins);
+                loadAdSense(client);
+                try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (err) {}
+                slot.hidden = false;
+                return;
+            }
+            if (/^https:\/\//i.test(tag)) {
+                const frame = document.createElement('iframe');
+                frame.src = tag;
+                frame.title = 'Advertisement';
+                frame.style.display = 'block';
+                frame.style.width = '100%';
+                frame.style.height = '260px';
+                frame.style.border = '0';
+                body.appendChild(frame);
+                slot.hidden = false;
+                return;
+            }
+            slot.hidden = true;
         }
 
-        // The panel sits over a player that is already mounted, so nothing here can
-        // keep a video from playing: a failure paints nothing, and the skip only
-        // takes the panel away. A direct <video> is held at 0:00 and resumes on
-        // skip, which is a real pre-roll; an embed cannot be paused from this page,
-        // so it plays on behind the panel and skip reveals it.
-        const AD_SECONDS = 5;
-        function startPreRoll(video) {
-            if (!adsAllowed()) return;
-            try {
-                const previous = video.querySelector('.player-ad');
-                if (previous) previous.remove();
-                const media = video.querySelector('video');
-                if (media) {
-                    try { media.pause(); media.currentTime = 0; } catch (err) {}
-                }
-                const ad = document.createElement('div');
-                ad.className = 'player-ad';
-                ad.innerHTML = `
-                    <div class="player-ad-label">Ad</div>
-                    <div class="player-ad-unit"></div>
-                    <button class="player-ad-skip" type="button" disabled>Skip ad in ${AD_SECONDS} s</button>`;
-                const holder = ad.querySelector('.player-ad-unit');
-                holder.innerHTML = houseAdHtml();
-                wireAdCreative(holder);
-                const skip = ad.querySelector('.player-ad-skip');
-                let left = AD_SECONDS;
-                let done = false;
-                let timer = null;
-                const finish = () => {
-                    if (done) return;
-                    done = true;
-                    if (timer) clearInterval(timer);
-                    ad.remove();
-                    const element = video.querySelector('video');
-                    if (element) {
-                        try { element.play().catch(() => {}); } catch (err) {}
-                    }
-                };
-                timer = setInterval(() => {
-                    left -= 1;
-                    if (left > 0) {
-                        skip.textContent = `Skip ad in ${left} s`;
-                        return;
-                    }
-                    clearInterval(timer);
-                    timer = null;
-                    skip.disabled = false;
-                    skip.textContent = 'Skip ad';
-                }, 1000);
-                skip.addEventListener('click', finish);
-                video.appendChild(ad);
-            } catch (err) {
-                console.error('[ads] the pre-roll failed, the video plays on:', err);
-            }
-        }
+        function showAdSlot() { renderAdSlot(); }
+
+        (function initConsent() {
+            renderCookieList();
+            const decision = readConsent();
+            if (decision) fillCookieForm();
+            const banner = document.getElementById('cookieBanner');
+            if (banner && !decision) banner.hidden = false;
+            renderAdSlot();
+        })();
 
         function openPlayer(url, title, desc, thumbnail) {
             recordClick(url, title);
@@ -8127,9 +8153,6 @@ setTimeout(step,400);
                 back.textContent = 'Back to the picture';
                 back.addEventListener('click', () => openPlayer(url, title, desc, thumbnail));
                 video.appendChild(back);
-                // Painted over a player that is already mounted: the video starts
-                // without waiting for an ad. A direct video waits at 0:00 for the skip.
-                startPreRoll(video);
             };
 
             // Plays the file this machine prepared. If it cannot be fetched, the
@@ -8198,10 +8221,6 @@ setTimeout(step,400);
                     });
                     video.insertBefore(player, back);
                     player.src = stream.direct[0];
-                    // The streamed path leaves here, before the end of mountPlayer: it
-                    // gets the same panel as the other paths, so a card that plays
-                    // through the tunnel is not the one card with no ad on it.
-                    startPreRoll(video);
                     return;
                 }
 
@@ -8237,10 +8256,6 @@ setTimeout(step,400);
                     });
                     video.insertBefore(player, back);
                     player.src = URL.createObjectURL(blob);
-                    // The blob path inserts its player here, so it gets the panel too:
-                    // a card that plays through a downloaded file is not the one card
-                    // with no ad in front of it.
-                    startPreRoll(video);
                     wearRecordingDuration(player);
                     // A file the browser cannot decode shows a black frame forever and
                     // fires no error, so give it eight seconds and then put the picture

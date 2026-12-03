@@ -8217,25 +8217,21 @@ setTimeout(step,400);
             wireAdCreative(body);
         }
 
-        // The ad holds the player: the video is mounted after it, not behind it, so a
-        // skip starts it at 0:00 instead of dropping in wherever it had been playing.
-        // An ad must never be able to hold a video, though: anything that goes wrong
-        // here starts playback, and a panel nobody skipped starts it too.
+        // The panel sits over a player that is already mounted, so nothing here can
+        // keep a video from playing: a failure paints nothing, and the skip only
+        // takes the panel away. A direct <video> is held at 0:00 and resumes on
+        // skip, which is a real pre-roll; an embed cannot be paused from this page,
+        // so it plays on behind the panel and skip reveals it.
         const AD_SECONDS = 5;
-        const AD_AUTO_MS = 20 * 1000;
-        function startPreRoll(video, onDone) {
-            let started = false;
-            const start = () => {
-                if (started) return;
-                started = true;
-                try { onDone(); } catch (err) {
-                    console.error('[ads] the player could not be started:', err);
-                }
-            };
-            if (!adsAllowed()) { start(); return; }
+        function startPreRoll(video) {
+            if (!adsAllowed()) return;
             try {
                 const previous = video.querySelector('.player-ad');
                 if (previous) previous.remove();
+                const media = video.querySelector('video');
+                if (media) {
+                    try { media.pause(); media.currentTime = 0; } catch (err) {}
+                }
                 const ad = document.createElement('div');
                 ad.className = 'player-ad';
                 const settings = adSettings();
@@ -8257,7 +8253,10 @@ setTimeout(step,400);
                     done = true;
                     if (timer) clearInterval(timer);
                     ad.remove();
-                    start();
+                    const element = video.querySelector('video');
+                    if (element) {
+                        try { element.play().catch(() => {}); } catch (err) {}
+                    }
                 };
                 timer = setInterval(() => {
                     left -= 1;
@@ -8272,10 +8271,8 @@ setTimeout(step,400);
                 }, 1000);
                 skip.addEventListener('click', finish);
                 video.appendChild(ad);
-                setTimeout(finish, AD_AUTO_MS);
             } catch (err) {
-                console.error('[ads] the pre-roll failed, starting the video:', err);
-                start();
+                console.error('[ads] the pre-roll failed, the video plays on:', err);
             }
         }
 
@@ -8375,6 +8372,9 @@ setTimeout(step,400);
                 back.textContent = 'Back to the picture';
                 back.addEventListener('click', () => openPlayer(url, title, desc, thumbnail));
                 video.appendChild(back);
+                // Painted over a player that is already mounted: the video starts
+                // without waiting for an ad. A direct video waits at 0:00 for the skip.
+                startPreRoll(video);
             };
 
             // Plays the file this machine prepared. If it cannot be fetched, the
@@ -8585,11 +8585,8 @@ setTimeout(step,400);
                 }
                 playStream({ src: 'http://127.0.0.1:8080' + route, direct: direct, tokenless: tokenless });
             };
-            // Every start goes through the ad: the media is mounted by startPlayback,
-            // which the pre-roll calls once it has been skipped.
-            const beginWithAd = () => startPreRoll(video, startPlayback);
             const playButton = video.querySelector('.player-poster-play');
-            if (playButton) playButton.addEventListener('click', beginWithAd);
+            if (playButton) playButton.addEventListener('click', startPlayback);
             // Left as a real link on purpose: a scripted window.open from this
             // page was followed in the same tab by the browser, which threw the
             // search away and landed on the source site. A real link click opens
@@ -8598,7 +8595,7 @@ setTimeout(step,400);
             // things that open the source site are the buttons that say so.
             if (poster) poster.addEventListener('click', event => {
                 if (event.target.closest('button')) return;
-                beginWithAd();
+                startPlayback();
             });
 
             titleEl.textContent = title;

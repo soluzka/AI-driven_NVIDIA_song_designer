@@ -697,9 +697,10 @@ async function startGpu(request, env, url) {
         body.stalled = true;
         if (!body.error) {
           body.error = 'Kaggle has held this run in its queue for ' + queuedMinutes
-            + ' minutes without starting it: no container, no log, no GPU time used. That is Kaggle '
-            + 'not scheduling the account, not a boot in progress - Start Kaggle and the free-GPU '
-            + 'notebook are both still open.';
+            + ' minutes without starting it: no container, no log, no GPU time used. Kaggle is not '
+            + 'allocating GPUs right now - the account still has GPU hours, so this is their queue, '
+            + 'not a setting to fix. Leaving the version alone is what lets it start when a machine '
+            + 'frees; pushing again restarts this clock.';
         }
       }
     }

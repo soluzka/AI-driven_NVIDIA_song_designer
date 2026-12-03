@@ -5638,9 +5638,10 @@
                     // A queue that outlives the window is not a queue. Saying "queued 90 min"
                     // every minute is how an idle pool looked like one about to come up.
                     box.textContent = info.stalled
-                        ? 'Kaggle: queued ' + waited + ' min and has never allocated a GPU - nothing is '
-                            + 'starting' + hours + '. That is Kaggle not scheduling the account: check '
-                            + 'kaggle.com/settings for phone verification, or run the free-GPU notebook above.'
+                        ? 'Kaggle: queued ' + waited + ' min and has not allocated a GPU - nothing is '
+                            + 'starting' + hours + '. Kaggle is not allocating GPUs right now, so this is '
+                            + 'their queue rather than something to fix on the account. Pressing Start again '
+                            + 'only restarts this clock.'
                         : 'Kaggle: account connected · queued ' + waited + ' min,'
                             + ' no GPU assigned yet - that is Kaggle\'s queue, not the weekly hours'
                             + hours

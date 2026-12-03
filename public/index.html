@@ -739,33 +739,6 @@
             color: var(--accent); text-decoration: underline; cursor: pointer;
         }
         .cookie-settings { position: fixed; left: 16px; bottom: 12px; z-index: 55; }
-        /* A card from this site: not an ad, no network, nothing paid for. */
-        .promo-card {
-            position: relative; margin: 22px auto 10px;
-            width: min(420px, calc(100% - 32px)); padding: 12px 14px 14px;
-            background: var(--surface2); border: 1px solid var(--border);
-            border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.35);
-            font-size: 12px; color: var(--text-dim);
-        }
-        .promo-card[hidden] { display: none; }
-        .promo-label { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.8; }
-        .promo-title { margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--text); }
-        .promo-body { margin-top: 4px; line-height: 1.45; }
-        .promo-close {
-            position: absolute; top: 4px; right: 6px; background: none; border: none;
-            color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer;
-        }
-        .promo-cta {
-            margin-top: 10px; padding: 7px 14px; border-radius: 999px; border: none;
-            background: var(--accent); color: #0b0f0a; font-size: 12px; font-weight: 700;
-            cursor: pointer;
-        }
-        .promo-show {
-            display: block; margin: 0 auto 10px; padding: 7px 14px; border-radius: 999px;
-            border: 1px solid var(--border); background: var(--surface); color: var(--text);
-            font-size: 12px; font-weight: 600; cursor: pointer;
-        }
-        .promo-show[hidden] { display: none; }
         /* The cookie notice is the page's own: it stores one choice in this browser. */
         .cookie-banner {
             position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
@@ -1191,20 +1164,6 @@
         <div class="ai-status" id="aiStatus"></div>
         <div class="voice-transcript" id="voiceTranscript"></div>
     </div>
-
-    <!-- Something from this site, not an advertisement: no network, no account and
-         nothing paid for. Closing it lasts for this page; the bar brings it back. -->
-    <aside class="promo-card" id="promoCard" aria-label="From this site">
-        <button class="promo-close" type="button" onclick="hidePromo()" title="Hide this">&times;</button>
-        <div class="promo-label">From this site</div>
-        <div class="promo-title">Compose a song from this page's library</div>
-        <div class="promo-body">It reads the library index and composes with the lyric and song models,
-            the FluidR3 sample band and the AI models, rather than recording the video you
-            picked. Nothing is paid for and no account is needed.</div>
-        <button class="promo-cta" type="button" onclick="startLibrarySong()">Compose from the library</button>
-    </aside>
-    <button class="promo-show" id="promoShow" type="button" onclick="showPromo()" hidden
-            >Show what this site offers</button>
 
     <!-- Voice fit: one phrase in, the same phrase in the key and tone of the song -->
     <div class="fit-panel" id="fitPanel" hidden>
@@ -8011,31 +7970,6 @@ setTimeout(step,400);
             const banner = document.getElementById('cookieBanner');
             if (banner) banner.hidden = !firstVisit;
         })();
-
-        // The card is this site's own: nothing is requested from anywhere and
-        // nothing is paid for, so it needs no account. Closing it holds for this
-        // page only, and the bar brings it back.
-        let promoClosedNow = false;
-        function renderPromo() {
-            const card = document.getElementById('promoCard');
-            const again = document.getElementById('promoShow');
-            if (!card) return;
-            card.hidden = promoClosedNow;
-            if (again) again.hidden = !promoClosedNow;
-        }
-        function hidePromo() {
-            promoClosedNow = true;
-            renderPromo();
-        }
-        function showPromo() {
-            promoClosedNow = false;
-            renderPromo();
-        }
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', renderPromo);
-        } else {
-            renderPromo();
-        }
 
         function openPlayer(url, title, desc, thumbnail) {
             recordClick(url, title);

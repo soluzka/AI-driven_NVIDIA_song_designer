@@ -73,15 +73,11 @@
       "id": "51856e55314448caa85b0e3b0a77b7f5"
     }
   ],
-  // The GPU press runs on this schedule instead of on someone watching the badge:
-  // a version Kaggle holds in its queue without a card never clears itself, and
-  // pressing Start by hand waits out the cooldown first. The POST route checks the
-  // cooldown, the boot window and a pool that is serving before it pushes, so a
-  // press only happens when nothing is coming up or running. Four times an hour is
-  // inside the thirty-minute cooldown, so at most one press lands every thirty.
-  "triggers": {
-    "crons": ["*/15 * * * *"]
-  },
+  // No cron. A scheduled press was tried and made this worse: every press is a new
+  // version, and every new version restarts the queue clock Kaggle is already holding
+  // without a card, so the wait never measured how long Kaggle had been stuck. The
+  // scheduled handler in worker.js stays, unused, in case Kaggle ever allocates
+  // normally again; it does nothing without a trigger here.
   "observability": {
     "enabled": true
   }

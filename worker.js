@@ -350,6 +350,11 @@ const GPU_COOLDOWN_MS = 30 * 60 * 1000;
 // version and allocates a card when one frees; well past this with no join the
 // usual reason is the week's GPU hours, not a slow queue.
 const GPU_BOOT_WINDOW_MS = 90 * 60 * 1000;
+// A queued version that has had no container for this long is not a boot. Kaggle
+// allocates a card within a minute or two when it is going to at all, so twelve
+// minutes means the account is not being scheduled - and a page that keeps saying
+// "starting" for it shows an idle pool as one that is about to come up.
+const GPU_QUEUE_STALL_MS = 12 * 60 * 1000;
 // Kaggle's words for "no card for you"; the weekly GPU hours are the common one.
 const GPU_QUOTA = /quota|exceed|out of gpu|gpu hours|hours? (?:are|is) (?:used|gone|spent)/i;
 
@@ -600,11 +605,14 @@ function refusedRun(run, failure, lastStart, joined) {
   if (/error|fail|cancel/.test(state)) {
     return said || 'the run ended before a GPU was allocated';
   }
-  // Accepted, then queued with no card: Kaggle's shape for a week whose hours are
-  // gone. A queued version holds nothing, so replacing it costs no card.
-  if (state === 'queued' && Date.now() - clock > GPU_BOOT_WINDOW_MS) {
-    return said || 'the run stayed queued with no GPU for over '
-      + Math.round(GPU_BOOT_WINDOW_MS / 60000) + ' minutes';
+  // Accepted, then queued with no card. Kaggle gives a card within a minute or two
+  // when it is going to, so this is decided at twelve minutes rather than the
+  // ninety a slow boot was allowed: saying "queued" for an hour and a half was
+  // indistinguishable from saying "idle", and it kept Start Kaggle shut for the
+  // whole of it. A queued version holds nothing, so replacing it costs no card.
+  if (state === 'queued' && Date.now() - clock > GPU_QUEUE_STALL_MS) {
+    return said || 'the run stayed queued for '
+      + Math.round((Date.now() - clock) / 60000) + ' minutes and Kaggle never allocated a GPU';
   }
   return '';
 }

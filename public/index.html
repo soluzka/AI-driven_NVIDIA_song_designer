@@ -1191,9 +1191,12 @@
                     The detail on what it gives you is under the button below.
                 </div>
                 <a class="fit-act install-act" href="https://colab.research.google.com/github/soluzka/AI-driven_NVIDIA_song_designer/blob/main/deploy/colab/song_gpu.ipynb" target="_blank" rel="noopener">Open the free-GPU notebook</a>
+                <!-- The kernel page itself, not its editor: the notebook kernel has to be
+                     fixed there (its runs nbconvert the text, which is what failed at
+                     8.6s), and a kernel opened in /edit is the one place it cannot be. -->
+                <a class="fit-act install-act" href="https://www.kaggle.com/code/bob21savage/song-gpu-pool" target="_blank" rel="noopener">Open the Kaggle kernel</a>
                 <!-- The group that owns the two datasets the kernel mounts. Joining it is
-                     what lets a run see song-gpu-code and song-gpu-weights, and the kernel
-                     itself is opened from the button below, so this is the only link here. -->
+                     what lets a run see song-gpu-code and song-gpu-weights. -->
                 <a class="fit-act install-act" href="https://www.kaggle.com/groups/soluzka/pending-invite/C3A131EF-DC2A-46EB-A486-9EAE37944E49" target="_blank" rel="noopener">Join the Kaggle group</a>
                 <button class="library-song-btn install-btn" id="startGpuBtnPanel" onclick="startPoolGpu()"
                         title="Submits the song GPU notebook as a Kaggle run under the pool owner's account.

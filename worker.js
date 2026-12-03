@@ -654,8 +654,11 @@ async function startGpu(request, env, url) {
       failure: failure || (run && run.failure) || '',
     };
     if (quota) body.quota = quota;
-    const began = pressed || runBegan(run);
-    if (began) body.pressedMinutes = Math.floor((Date.now() - began) / 60000);
+    // Only a waiting run has a wait, and only this site's own press starts the clock.
+    // Kaggle's lastRunTime is deliberately not used as a fallback: it moves with every
+    // push, so it reported a wait of over two hours on a run that had already finished.
+    const waiting = !runState || runState === 'queued';
+    if (waiting && pressed) body.pressedMinutes = Math.floor((Date.now() - pressed) / 60000);
     return body;
   };
 
@@ -679,7 +682,8 @@ async function startGpu(request, env, url) {
   // stall timer and a delete-and-replace could not give a run a card, and each could
   // only hold Start shut or churn versions that never ran.
   const current = await kaggleStatus(env, auth);
-  if (String((current && current.state) || '').toLowerCase() === 'running') {
+  const currentState = String((current && current.state) || '').toLowerCase();
+  if (currentState === 'running') {
     return json({
       configured: true,
       started: false,
@@ -687,6 +691,11 @@ async function startGpu(request, env, url) {
       error: 'A run of this kernel is already running, so a push would replace that session '
         + 'rather than start another one. Nothing was pushed.',
     }, 409);
+  }
+  // The stored clock belongs to a run Kaggle finished with: a run that has run, ended
+  // or failed is not waiting, so the next press starts a new clock at this instant.
+  if (/complete|success|error|fail|cancel/.test(currentState)) {
+    await remember('gpu:pressed_at', '0');
   }
   // The first press, not this one: a press that replaces a version Kaggle never
   // started keeps the original clock, so the page can say how long it has waited.
@@ -745,6 +754,10 @@ async function startGpu(request, env, url) {
   }
 
   await remember('gpu:pressed_at', String(firstPress));
+  // Read back, because a store that refused the write is the difference between a
+  // wait kept from the first press and one silently taken from Kaggle's lastRunTime,
+  // which moves with every push. Reported rather than assumed.
+  const keptPress = Number(await recall('gpu:pressed_at') || 0);
   // Kaggle's answer, read once more after the push, so the page reports what Kaggle
   // says about this version rather than what this Worker assumed.
   const run = await kaggleStatus(env, auth);
@@ -753,6 +766,7 @@ async function startGpu(request, env, url) {
     started: true,
     status: run,
     pressedMinutes: Math.floor((Date.now() - firstPress) / 60000),
+    pressClockKept: keptPress === firstPress,
     note: 'The version was pushed. Kaggle starts it when it allocates a card, and this page reports '
       + 'the state Kaggle gives - queued, running or failed - rather than a timer of its own.',
     said,

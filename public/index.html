@@ -724,6 +724,65 @@
             padding: 8px 16px; font-size: 12px; font-weight: 600; cursor: pointer;
         }
         .player-poster-open:hover { background: rgba(255,255,255,0.26); }
+        /* A pre-roll panel over the picture: the ad covers the frame, and the
+           skip button becomes usable once the count is done. */
+        .player-ad {
+            position: absolute; inset: 0; z-index: 5;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 10px; padding: 24px; text-align: center;
+            background: var(--surface2); color: var(--text);
+        }
+        .player-ad-label {
+            font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+            color: var(--text-dim);
+        }
+        .player-ad-title { font-size: 18px; font-weight: 600; }
+        .player-ad-body { font-size: 13px; color: var(--text-dim); max-width: 420px; line-height: 1.5; }
+        .player-ad-skip {
+            margin-top: 6px; padding: 10px 18px; border-radius: 999px;
+            border: 1px solid var(--border); background: var(--surface); color: var(--text);
+            font-size: 13px; font-weight: 600; cursor: pointer;
+        }
+        .player-ad-skip:disabled { opacity: 0.6; cursor: default; }
+        /* One ad slot, low on the right. No ad network is wired in: until one is,
+           the space holds a note rather than an empty rectangle. */
+        .ad-slot {
+            position: fixed; right: 16px; bottom: 88px; z-index: 40;
+            width: 260px; padding: 12px 14px 14px;
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+            font-size: 12px; color: var(--text-dim);
+        }
+        .ad-slot[hidden] { display: none; }
+        .ad-slot-label {
+            font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+            color: var(--text-dim); opacity: 0.8;
+        }
+        .ad-slot-title { margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--text); }
+        .ad-slot-body { margin-top: 6px; line-height: 1.45; }
+        .ad-slot-close {
+            position: absolute; top: 4px; right: 6px; background: none; border: none;
+            color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer;
+        }
+        /* The cookie notice is the page's own: it stores one choice in this browser. */
+        .cookie-banner {
+            position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+            z-index: 60; width: min(680px, calc(100% - 32px));
+            display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 14px; padding: 14px 16px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+            font-size: 12px; color: var(--text-dim);
+        }
+        .cookie-banner[hidden] { display: none; }
+        .cookie-banner span { flex: 1; min-width: 220px; line-height: 1.5; }
+        .cookie-choices { display: flex; gap: 8px; }
+        .cookie-btn {
+            padding: 8px 14px; border-radius: 999px; font-size: 12px; font-weight: 600;
+            cursor: pointer; border: 1px solid var(--border);
+            background: var(--surface); color: var(--text);
+        }
+        .cookie-btn.primary { background: var(--accent); border-color: var(--accent); color: #0b0f0a; }
         .player-preparing {
             position: absolute; z-index: 3; left: 50%; top: calc(50% + 58px); transform: translateX(-50%);
             color: #fff; font-size: 12px; background: rgba(0,0,0,0.55);
@@ -1387,6 +1446,27 @@ setTimeout(step,400);
                     <span id="playerOpenText">Open on the source site</span>
                 </a>
             </div>
+        </div>
+    </div>
+
+    <!-- One ad slot, low on the right of the page. -->
+    <aside class="ad-slot" id="adSlot" aria-label="Advertisement" hidden>
+        <button class="ad-slot-close" type="button" onclick="hideAdSlot()"
+                title="Hide this ad">&times;</button>
+        <div class="ad-slot-label">Ad</div>
+        <div class="ad-slot-title">Space for a sponsor</div>
+        <div class="ad-slot-body">The library is free to browse. Nothing is loaded from another
+            company here until a sponsor is connected.</div>
+    </aside>
+
+    <!-- The page's own cookie notice: one choice, stored in this browser. -->
+    <div class="cookie-banner" id="cookieBanner" role="dialog" aria-live="polite" hidden>
+        <span>This page keeps your searches and clicks in this browser so the counters survive a
+            reload. No advertising cookies are set. Accept remembers that; Decline keeps the page
+            working with only what a search needs.</span>
+        <div class="cookie-choices">
+            <button class="cookie-btn primary" type="button" onclick="chooseCookies(true)">Accept</button>
+            <button class="cookie-btn" type="button" onclick="chooseCookies(false)">Decline</button>
         </div>
     </div>
 
@@ -7854,6 +7934,70 @@ setTimeout(step,400);
         let playerGeneration = 0;
         let playerFetch = null;
 
+        // The cookie choice and the ad slot are this page's own: one value each in
+        // this browser. Nothing here reads or writes a cookie, and no ad network is
+        // connected - the slot and the pre-roll are house panels until one is.
+        function adsAllowed() {
+            try { return localStorage.getItem('cookieChoice') !== 'decline'; } catch (err) { return true; }
+        }
+
+        function chooseCookies(accepted) {
+            try { localStorage.setItem('cookieChoice', accepted ? 'accept' : 'decline'); } catch (err) {}
+            const banner = document.getElementById('cookieBanner');
+            if (banner) banner.hidden = true;
+            const slot = document.getElementById('adSlot');
+            if (slot) slot.hidden = !accepted || localStorage.getItem('adsHidden') === '1';
+        }
+
+        function hideAdSlot() {
+            try { localStorage.setItem('adsHidden', '1'); } catch (err) {}
+            const slot = document.getElementById('adSlot');
+            if (slot) slot.hidden = true;
+        }
+
+        (function initConsent() {
+            let choice = '';
+            let hidden = '';
+            try {
+                choice = localStorage.getItem('cookieChoice') || '';
+                hidden = localStorage.getItem('adsHidden') || '';
+            } catch (err) { /* a browser that refuses storage shows the notice again */ }
+            const banner = document.getElementById('cookieBanner');
+            if (banner && !choice) banner.hidden = false;
+            const slot = document.getElementById('adSlot');
+            if (slot) slot.hidden = choice !== 'accept' || hidden === '1';
+        })();
+
+        // The pre-roll covers the picture, then offers a skip. An embed plays on
+        // underneath it - a third-party frame cannot be paused from here - so this is
+        // a panel over the frame, not a gate on the other site's player.
+        const AD_SECONDS = 5;
+        function showPlayerAd(video) {
+            if (!adsAllowed()) return;
+            const ad = document.createElement('div');
+            ad.className = 'player-ad';
+            ad.innerHTML = `
+                <div class="player-ad-label">Ad</div>
+                <div class="player-ad-title">Space for a sponsor</div>
+                <div class="player-ad-body">The library is free to browse. This is where a sponsor
+                    goes when one is connected.</div>
+                <button class="player-ad-skip" type="button" disabled>Skip ad in ${AD_SECONDS} s</button>`;
+            const skip = ad.querySelector('.player-ad-skip');
+            let left = AD_SECONDS;
+            const timer = setInterval(() => {
+                left -= 1;
+                if (left > 0) {
+                    skip.textContent = `Skip ad in ${left} s`;
+                    return;
+                }
+                clearInterval(timer);
+                skip.disabled = false;
+                skip.textContent = 'Skip ad';
+            }, 1000);
+            skip.addEventListener('click', () => { clearInterval(timer); ad.remove(); });
+            video.appendChild(ad);
+        }
+
         function openPlayer(url, title, desc, thumbnail) {
             recordClick(url, title);
             // Opening another video replaces whatever was playing.
@@ -7905,6 +8049,7 @@ setTimeout(step,400);
                 back.textContent = 'Back to the picture';
                 back.addEventListener('click', () => openPlayer(url, title, desc, thumbnail));
                 video.appendChild(back);
+                showPlayerAd(video);
             };
 
             // Plays the file this machine prepared. If it cannot be fetched, the

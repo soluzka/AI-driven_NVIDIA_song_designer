@@ -759,25 +759,27 @@ async function startGpu(request, env, url) {
   // Read once and used by the cooldown and the boot window below: a press whose
   // run never got a card is refunded, so neither clock is spent on it.
   const seen = await readRun();
-  // Kaggle holds the last version without giving it a container: this account is not
-  // being scheduled. A push now adds one more version to that queue and restarts the
-  // clock that says how long it has been stuck, which is how a notebook ends up looking
-  // like it has been "queued" forever. So nothing is pushed - the start refuses and
-  // says why, and the one version already queued is left to start if Kaggle frees a card.
+  // A queued version is only worth protecting for as long as it might still start. A
+  // press inside that window leaves it alone and says how long is left; past it the
+  // version is stale, and a press replaces it. Refusing on it forever was the one state
+  // with no way out: Start did nothing, said nothing useful, and never changed anything.
   const heldBegan = runBegan(seen.run);
   const heldFor = heldBegan ? Date.now() - heldBegan : 0;
-  if (String((seen.run && seen.run.state) || '').toLowerCase() === 'queued'
-      && heldFor > GPU_QUEUE_STALL_MS) {
+  const runStateNow = String((seen.run && seen.run.state) || '').toLowerCase();
+  const queuedStale = runStateNow === 'queued' && heldFor > GPU_QUEUE_STALL_MS;
+  if (runStateNow === 'queued' && heldFor && !queuedStale) {
+    const left = Math.max(1, Math.ceil((GPU_QUEUE_STALL_MS - heldFor) / 1000));
     return json({
       configured: true,
       started: false,
       queued: true,
+      retryInSeconds: left,
       queuedMinutes: Math.round(heldFor / 60000),
-      error: 'Kaggle has held the queued version for ' + Math.round(heldFor / 60000)
-        + ' minutes without giving it a GPU. Pushing again would only add another version to that '
-        + 'queue and restart this wait, so nothing was pushed. The version already queued starts by '
-        + 'itself the moment Kaggle allocates a card.',
-    }, 503);
+      error: 'Kaggle has held this version in its queue for ' + Math.round(heldFor / 60000)
+        + ' minutes and may still start it. A press within ' + Math.round(left / 60)
+        + ' more minutes leaves it alone; after that a press replaces it with a fresh version, so '
+        + 'this never stays stuck on a version Kaggle will not run.',
+    }, 429);
   }
   const last = seen.lastStart;
   const waited = Date.now() - last;
@@ -821,7 +823,7 @@ async function startGpu(request, env, url) {
     // Only a run Kaggle still holds can be booting: a failed, finished, or
     // never-allocated one is replaced by a new push at no cost, and waiting out the
     // window on it is what locked Start Kaggle for ninety minutes on nothing.
-    const alive = runAlive(seen.run) && !seen.refused;
+    const alive = runAlive(seen.run) && !seen.refused && !queuedStale;
     // Joined and gone: the run ended, so the start is allowed even inside the window.
     if (storable && since && alive && Date.now() - since < GPU_BOOT_WINDOW_MS && !(seen.joined >= since)) {
       const booted = Math.round((Date.now() - since) / 60000);
@@ -843,7 +845,7 @@ async function startGpu(request, env, url) {
   // Kaggle's two batch GPU session slots until it ends or is deleted. Clearing it
   // here is what keeps a press from queueing behind a session that never starts.
   let discarded = false;
-  if (seen.refused) {
+  if (seen.refused || queuedStale) {
     discarded = await kaggleDiscard(auth);
     if (discarded) await remember('gpu:started_at', '0');
   }
@@ -906,6 +908,9 @@ async function startGpu(request, env, url) {
     started: Boolean(pushed),
     guard,
     discarded,
+    // Set when the press replaced a version Kaggle had stopped running rather than
+    // adding another one beside it.
+    replaced: queuedStale ? Math.round(heldFor / 60000) : undefined,
     note: 'The GPU boots, runs the song service, opens a tunnel and joins the pool. It shows up here '
       + 'when it reports the model loaded, which takes a few minutes on a fresh machine.',
     said,

@@ -8443,6 +8443,10 @@ setTimeout(step,400);
                     });
                     video.insertBefore(player, back);
                     player.src = stream.direct[0];
+                    // The streamed path leaves here, before the end of mountPlayer: it
+                    // gets the same panel as the other paths, so a card that plays
+                    // through the tunnel is not the one card with no ad on it.
+                    startPreRoll(video);
                     return;
                 }
 
@@ -8478,6 +8482,10 @@ setTimeout(step,400);
                     });
                     video.insertBefore(player, back);
                     player.src = URL.createObjectURL(blob);
+                    // The blob path inserts its player here, so it gets the panel too:
+                    // a card that plays through a downloaded file is not the one card
+                    // with no ad in front of it.
+                    startPreRoll(video);
                     wearRecordingDuration(player);
                     // A file the browser cannot decode shows a black frame forever and
                     // fires no error, so give it eight seconds and then put the picture

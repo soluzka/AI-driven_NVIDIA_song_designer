@@ -783,9 +783,10 @@
         .remix-category { margin-top: 4px; }
         .remix-note { margin-top: 6px; font-size: 11px; line-height: 1.4; opacity: 0.85; }
         .remix-open {
-            margin-top: 10px; width: 100%; padding: 7px 10px; border-radius: 8px;
+            display: block; margin-top: 10px; padding: 7px 10px; border-radius: 8px;
             border: 1px solid var(--border); background: var(--surface); color: var(--text);
             font-size: 12px; font-weight: 600; cursor: pointer; text-align: center;
+            text-decoration: none; box-sizing: border-box;
         }
         .remix-open:hover { border-color: var(--accent); color: var(--accent); }
         .remix-open[hidden] { display: none; }
@@ -1242,8 +1243,10 @@
         <div class="remix-category" id="remixCategory"></div>
         <div class="remix-note">Every category composes the same band and models; this clip
             is not sampled.</div>
-        <button class="remix-open" id="remixOpen" type="button" onclick="openRemixTrack()"
-                >Open track</button>
+        <!-- A real link, not a script: an anchor with target="_blank" opens the
+             song in a new tab where a scripted window.open only gets blocked. -->
+        <a class="remix-open" id="remixOpen" href="#" target="_blank" rel="noopener"
+                >Open track</a>
     </aside>
     <button class="remix-tab" id="remixTab" type="button" onclick="openRemixCards()" hidden
             >Remix relevance <span id="remixTabCount"></span></button>
@@ -8107,13 +8110,6 @@ setTimeout(step,400);
         }
         // The song the card is on opens in the browser from here: the page the
         // listing lives on, not the page around it.
-        function openRemixTrack() {
-            const video = remixCurrent && remixCurrent.video;
-            if (!video) return;
-            const url = video.url || video.u || '';
-            if (!url) return;
-            window.open(url, '_blank', 'noopener');
-        }
         function remixOpenLabel(video) {
             const url = video && (video.url || video.u);
             if (!url) return '';
@@ -8195,7 +8191,9 @@ setTimeout(step,400);
             const openButton = document.getElementById('remixOpen');
             if (openButton) {
                 const label = remixOpenLabel(video);
+                const url = video.url || video.u || '';
                 openButton.textContent = label || 'Open track';
+                openButton.href = url || '#';
                 openButton.hidden = !label;
             }
             renderRemixShell();

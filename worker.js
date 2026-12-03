@@ -430,6 +430,9 @@ function gpuKernelNotebook(joinKey, codeDataset, weightsDataset) {
   const lines = gpuKernelScript(joinKey, codeDataset, weightsDataset).split('\n');
   return JSON.stringify({
     cells: [{
+      // nbformat 4.5 wants an id: the save warned "Cell is missing an id field, this
+      // will become a hard error in future nbformat versions".
+      id: 'boot',
       cell_type: 'code',
       execution_count: null,
       metadata: {},

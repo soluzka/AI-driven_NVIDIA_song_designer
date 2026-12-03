@@ -739,6 +739,18 @@
             color: var(--accent); text-decoration: underline; cursor: pointer;
         }
         .cookie-settings { position: fixed; left: 16px; bottom: 12px; z-index: 55; }
+        /* The mentions a remix needs, where the ad area used to be. */
+        .sources-card {
+            margin: 22px auto 10px; width: min(560px, calc(100% - 32px));
+            padding: 12px 16px 14px;
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 12px; font-size: 12px; color: var(--text-dim);
+        }
+        .sources-label { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.8; }
+        .sources-list { margin: 8px 0 0; padding-left: 18px; line-height: 1.5; }
+        .sources-list li { margin-top: 4px; }
+        .sources-list strong { color: var(--text); font-weight: 600; }
+        .sources-list a { color: var(--accent); }
         /* The cookie notice is the page's own: it stores one choice in this browser. */
         .cookie-banner {
             position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
@@ -1164,6 +1176,22 @@
         <div class="ai-status" id="aiStatus"></div>
         <div class="voice-transcript" id="voiceTranscript"></div>
     </div>
+
+    <!-- What a composed song is built from, in the space the ad area used to
+         hold: the mentions a remix needs, with no network and nothing paid for. -->
+    <aside class="sources-card" id="sourcesCard" aria-label="Sources of a composed song">
+        <div class="sources-label">Sources of every composed song</div>
+        <ul class="sources-list">
+            <li><strong>The library index</strong> — the video database this page searched, and the
+                list a remix reads.</li>
+            <li><strong>The lyric and song models</strong> — the AI models that write and render
+                the piece.</li>
+            <li><strong>FluidR3_GM</strong> — instrument samples by Frank Wen (MIT licence; MP3
+                renders by Benjamin Gleitzman, CC BY 3.0) —
+                <a href="samples/LICENSE-FluidR3_GM.txt" target="_blank" rel="noopener noreferrer"
+                   >licence and credits</a>.</li>
+        </ul>
+    </aside>
 
     <!-- Voice fit: one phrase in, the same phrase in the key and tone of the song -->
     <div class="fit-panel" id="fitPanel" hidden>

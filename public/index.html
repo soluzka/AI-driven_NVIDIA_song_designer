@@ -6331,7 +6331,15 @@
             try {
                 const answer = await fetchBounded('/api/gpu/start', { method: 'POST' }, 40000);
                 const said = await answer.json().catch(() => ({}));
-                if (answer.ok && said.started) {
+                if (answer.ok && said.saved && said.editor) {
+                    // A saved version is not a run: the code is updated and the editor is
+                    // opened, where Start Session is the one click that asks for a card.
+                    label(was, false, button);
+                    window.open(said.editor, '_blank', 'noopener');
+                    showToast('success', 'The Kaggle script was updated',
+                        (said.note || 'The editor has the new script.')
+                        + ' Press Start Session there, then Run All.');
+                } else if (answer.ok && said.started) {
                     label('GPU starting…', true, button);
                     showToast('success', 'A GPU is starting',
                         'Kaggle is booting a free GPU. It joins the pool by itself once its model is '

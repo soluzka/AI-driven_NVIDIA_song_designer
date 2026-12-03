@@ -640,69 +640,6 @@ async function startGpu(request, env, url) {
     }, 501);
   }
 
-  // Read once and used by the cooldown and the boot window below: a press whose
-  // run never got a card is refunded, so neither clock is spent on it.
-  const seen = await readRun();
-  const last = seen.lastStart;
-  const waited = Date.now() - last;
-  if (last && waited < GPU_COOLDOWN_MS) {
-    return json({
-      configured: true,
-      started: false,
-      retryInSeconds: Math.ceil((GPU_COOLDOWN_MS - waited) / 1000),
-      // This clock marks a *request* Kaggle accepted, not a machine that is running:
-      // Kaggle queues a pushed version and starts it when it frees a T4, which can be
-      // minutes later or not at all. Saying "a GPU was started" made a queued run look
-      // like a running one.
-      error: 'A GPU run was requested ' + Math.round(waited / 60000) + ' minutes ago; Kaggle starts '
-        + 'a queued version when it frees a card. Kaggle gives a limited number of GPU hours '
-        + 'a week, so this waits ' + Math.round(GPU_COOLDOWN_MS / 60000)
-        + ' minutes between requests.',
-    }, 429);
-  }
-
-  // A push does not add a run beside the old one: Kaggle attaches the new version to the
-  // session the kernel already has, so pressing Start Kaggle during a boot is what
-  // cancels that boot. A boot is a run Kaggle is still holding - queued or running -
-  // and the pool is asked first, because a machine that is serving is not.
-  const living = await readPool(env);
-  // The guard can only speak if its join time can be stored. With KV refusing writes
-  // (its daily allowance gone) every run looks like a boot that never joined, and a
-  // press was refused for the whole ninety minutes on nothing: a run that died at
-  // minute two was treated as a boot in progress. So the window is enforced only when
-  // a write actually lands; otherwise the push is allowed and the answer says the
-  // guard was off.
-  let guard = 'enforced';
-  if (living.length) {
-    // A machine is serving: this run got as far as the pool, which is the difference
-    // between a boot still running and a run that ended. Recorded so that a press after
-    // it dies is allowed instead of waiting out the whole window.
-    if (!(await remember('gpu:joined_at', String(Date.now())))) guard = 'off (KV refused a write)';
-  } else {
-    const since = Math.max(last, runBegan(seen.run));
-    const storable = await remember('gpu:guard_at', String(Date.now()));
-    if (!storable) guard = 'off (KV refused a write)';
-    // Only a run Kaggle still holds can be booting: a failed, finished, or
-    // never-allocated one is replaced by a new push at no cost, and waiting out the
-    // window on it is what locked Start Kaggle for ninety minutes on nothing.
-    const alive = runAlive(seen.run) && !seen.refused;
-    // Joined and gone: the run ended, so the start is allowed even inside the window.
-    if (storable && since && alive && Date.now() - since < GPU_BOOT_WINDOW_MS && !(seen.joined >= since)) {
-      const booted = Math.round((Date.now() - since) / 60000);
-      return json({
-        configured: true,
-        started: false,
-        booting: true,
-        retryInSeconds: Math.ceil((GPU_BOOT_WINDOW_MS - (Date.now() - since)) / 1000),
-        guard,
-        error: 'The GPU run started ' + booted + ' minutes ago and has not joined the pool yet, so it '
-          + 'is still booting. Pushing a new version would replace that session and cancel it, so '
-          + 'this refuses until ' + Math.round(GPU_BOOT_WINDOW_MS / 60000) + ' minutes have passed since '
-          + 'the run began - start one then if it never joined.',
-      }, 429);
-    }
-  }
-
   const body = {
     slug: auth.handle + '/' + GPU_SLUG,
     newTitle: 'song gpu pool',
@@ -715,6 +652,10 @@ async function startGpu(request, env, url) {
     ),
     language: 'python',
     kernelType: 'script',
+    // Quick Save: the version is created and no cell runs, so this never adds another
+    // queued GPU version. The editor loads the saved code, and Start Session there is
+    // the one click that asks Kaggle for a card.
+    kernelExecutionType: 'QUICK_SAVE',
     isPrivate: true,
     enableGpu: true,
     // T4 x2 is the only free GPU Kaggle hands out: the P100 was retired on
@@ -755,13 +696,15 @@ async function startGpu(request, env, url) {
     return json({ configured: true, started: false, error: 'Could not reach Kaggle: ' + (err && err.message) }, 502);
   }
 
-  await remember('gpu:started_at', String(Date.now()));
+  const editor = 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG + '/edit';
+  // Nothing was asked of Kaggle's GPU pool: a saved version is not a run, so no card
+  // is requested, nothing is queued, and no weekly hours are spent.
   return json({
     configured: true,
-    started: Boolean(pushed),
-    guard,
-    note: 'The GPU boots, runs the song service, opens a tunnel and joins the pool. It shows up here '
-      + 'when it reports the model loaded, which takes a few minutes on a fresh machine.',
+    started: false,
+    saved: Boolean(pushed),
+    editor,
+    note: 'The script was saved as a new version without running it, so no GPU run was queued.',
     said,
   });
 }

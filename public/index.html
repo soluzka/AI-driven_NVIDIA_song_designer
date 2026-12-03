@@ -751,6 +751,24 @@
         .sources-list li { margin-top: 4px; }
         .sources-list strong { color: var(--text); font-weight: 600; }
         .sources-list a { color: var(--accent); }
+        /* One timed card per searched song, low on the left, above the cookie link. */
+        .remix-card {
+            position: fixed; left: 16px; bottom: 56px; z-index: 45;
+            width: min(300px, calc(100% - 32px)); padding: 12px 14px 14px;
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+            font-size: 12px; color: var(--text-dim);
+        }
+        .remix-card[hidden] { display: none; }
+        .remix-close {
+            position: absolute; top: 4px; right: 6px; background: none; border: none;
+            color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer;
+        }
+        .remix-label { font-size: 10px; letter-spacing: 0.10em; text-transform: uppercase; opacity: 0.85; }
+        .remix-count { opacity: 0.7; text-transform: none; letter-spacing: 0; }
+        .remix-title { margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+        .remix-category { margin-top: 4px; }
+        .remix-note { margin-top: 6px; font-size: 11px; line-height: 1.4; opacity: 0.85; }
         /* The cookie notice is the page's own: it stores one choice in this browser. */
         .cookie-banner {
             position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
@@ -1180,10 +1198,10 @@
     <!-- What a composed song is built from, in the space the ad area used to
          hold: the mentions a remix needs, with no network and nothing paid for. -->
     <aside class="sources-card" id="sourcesCard" aria-label="Sources of a composed song">
-        <div class="sources-label">Sources of every composed song</div>
+        <div class="sources-label">Remix relevance and sources</div>
         <ul class="sources-list">
-            <li><strong>The library index</strong> — the video database this page searched, and the
-                list a remix reads.</li>
+            <li><strong>Remix relevance</strong> — the stored category of each song you searched,
+                shown one at a time as the results arrive.</li>
             <li><strong>The lyric and song models</strong> — the AI models that write and render
                 the piece.</li>
             <li><strong>FluidR3_GM</strong> — instrument samples by Frank Wen (MIT licence; MP3
@@ -1191,6 +1209,17 @@
                 <a href="samples/LICENSE-FluidR3_GM.txt" target="_blank" rel="noopener noreferrer"
                    >licence and credits</a>.</li>
         </ul>
+    </aside>
+
+    <!-- One timed card for each song the search found: its stored category is
+         what remix relevance means here, and the band is the same for all. -->
+    <aside class="remix-card" id="remixCard" aria-live="polite" hidden>
+        <button class="remix-close" type="button" onclick="stopRemixCards()" title="Close">&times;</button>
+        <div class="remix-label">Remix relevance <span class="remix-count" id="remixCount"></span></div>
+        <div class="remix-title" id="remixTitle"></div>
+        <div class="remix-category" id="remixCategory"></div>
+        <div class="remix-note">Every category composes the same band and models; this clip
+            is not sampled.</div>
     </aside>
 
     <!-- Voice fit: one phrase in, the same phrase in the key and tone of the song -->
@@ -2465,6 +2494,7 @@ setTimeout(step,400);
             // Kept so a song can be built from what this search actually found,
             // not only from the whole index.
             window._lastResults = results;
+            startRemixCards();
             const CHUNK = 60;
             let index = 0;
             function step() {
@@ -7999,8 +8029,75 @@ setTimeout(step,400);
             if (banner) banner.hidden = !firstVisit;
         })();
 
+        // One timed card for each song the search found. Its stored genre is what
+        // remix relevance can mean here; the band and models are the same for
+        // every category, so the card says that instead of implying otherwise.
+        let remixTimer = null;
+        let remixIndex = 0;
+        function stopRemixCards() {
+            if (remixTimer) { clearInterval(remixTimer); remixTimer = null; }
+            const card = document.getElementById('remixCard');
+            if (card) card.hidden = true;
+        }
+        function showRemixCard(video, number, total) {
+            const card = document.getElementById('remixCard');
+            if (!card || !video) return;
+            const title = document.getElementById('remixTitle');
+            const category = document.getElementById('remixCategory');
+            const count = document.getElementById('remixCount');
+            // The index stores the genre as a record: its label, its kind and how
+            // decisive the evidence was. Printing the record itself is what showed
+            // "[object Object]" where the category belongs.
+            // The index stores the genre as a record (n, k, c in the compact
+            // shape, genre, kind, confidence once normalised). Printing the record
+            // itself is what showed "[object Object]"; a row with none of them is
+            // labelled with where it came from instead of a bare "none".
+            const stored = video.genre || video.g;
+            let label = '';
+            let kind = '';
+            let confidence = null;
+            if (stored && typeof stored === 'object') {
+                const name = stored.genre || stored.n;
+                label = name ? String(name) : '';
+                kind = stored.kind || stored.k ? String(stored.kind || stored.k) : '';
+                confidence = typeof stored.confidence === 'number' ? stored.confidence
+                    : (typeof stored.c === 'number' ? stored.c : null);
+            } else if (stored) {
+                label = String(stored);
+            }
+            const source = video.source || video.s || '';
+            if (title) title.textContent = video.title || video.t || video.url || video.u || 'A result';
+            if (category) {
+                if (label) {
+                    category.textContent = 'Category: ' + label
+                        + (kind ? ' \u00b7 ' + kind : '')
+                        + (confidence !== null ? ' \u00b7 ' + confidence.toFixed(2) : '');
+                } else {
+                    category.textContent = source
+                        ? 'Category: none stored \u00b7 from ' + source
+                        : 'Category: none stored for this one';
+                }
+            }
+            if (count) count.textContent = number + ' of ' + total;
+            card.hidden = false;
+        }
+        function startRemixCards() {
+            const results = Array.isArray(window._lastResults) ? window._lastResults : [];
+            stopRemixCards();
+            if (!results.length) return;
+            remixIndex = 0;
+            const step = () => {
+                const video = results[remixIndex % results.length];
+                remixIndex += 1;
+                showRemixCard(video, remixIndex, results.length);
+            };
+            step();
+            remixTimer = setInterval(step, 12000);
+        }
+
         function openPlayer(url, title, desc, thumbnail) {
             recordClick(url, title);
+            stopRemixCards();
             // Opening another video replaces whatever was playing.
             stopPlayerMedia();
             playerGeneration += 1;

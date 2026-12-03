@@ -782,14 +782,23 @@
         .remix-title { margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--text); }
         .remix-category { margin-top: 4px; }
         .remix-note { margin-top: 6px; font-size: 11px; line-height: 1.4; opacity: 0.85; }
+        .remix-actions { display: flex; gap: 6px; align-items: stretch; margin-top: 10px; }
+        .remix-actions[hidden] { display: none; }
         .remix-open {
-            display: block; margin-top: 10px; padding: 7px 10px; border-radius: 8px;
+            flex: 1 1 auto; display: block; padding: 7px 10px; border-radius: 8px;
             border: 1px solid var(--border); background: var(--surface); color: var(--text);
             font-size: 12px; font-weight: 600; cursor: pointer; text-align: center;
             text-decoration: none; box-sizing: border-box;
         }
         .remix-open:hover { border-color: var(--accent); color: var(--accent); }
         .remix-open[hidden] { display: none; }
+        .remix-copy {
+            flex: 0 0 auto; padding: 7px 10px; border-radius: 8px;
+            border: 1px solid var(--border); background: var(--surface); color: var(--text-dim);
+            font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+        }
+        .remix-copy:hover { border-color: var(--accent); color: var(--accent); }
+        .remix-copy[hidden] { display: none; }
         /* The cookie notice is the page's own: it stores one choice in this browser. */
         .cookie-banner {
             position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
@@ -1243,10 +1252,16 @@
         <div class="remix-category" id="remixCategory"></div>
         <div class="remix-note">Every category composes the same band and models; this clip
             is not sampled.</div>
-        <!-- A real link, not a script: an anchor with target="_blank" opens the
-             song in a new tab where a scripted window.open only gets blocked. -->
-        <a class="remix-open" id="remixOpen" href="#" target="_blank" rel="noopener"
-                >Open track</a>
+        <div class="remix-actions">
+            <!-- A real link, not a script: an anchor with target="_blank" opens
+                 the song in a new tab where a scripted window.open only gets
+                 blocked. The copy beside it is the way to the address when the
+                 browser refuses that tab. -->
+            <a class="remix-open" id="remixOpen" href="#" target="_blank" rel="noopener"
+                    >Open track</a>
+            <button class="remix-copy" id="remixCopy" type="button" onclick="copyRemixLink(this)"
+                    title="Copy the song's address without leaving the page">Copy link</button>
+        </div>
     </aside>
     <button class="remix-tab" id="remixTab" type="button" onclick="openRemixCards()" hidden
             >Remix relevance <span id="remixTabCount"></span></button>
@@ -8110,6 +8125,32 @@ setTimeout(step,400);
         }
         // The song the card is on opens in the browser from here: the page the
         // listing lives on, not the page around it.
+        // The address of the song the card is on, for the browsers that refuse
+        // the second tab: it is taken from here without leaving the page.
+        async function copyRemixLink(button) {
+            const video = remixCurrent && remixCurrent.video;
+            const url = video ? (video.url || video.u || '') : '';
+            if (!url) return;
+            let copied = false;
+            try {
+                await navigator.clipboard.writeText(url);
+                copied = true;
+            } catch (err) {
+                copied = false;
+            }
+            if (button) {
+                button.textContent = copied ? 'Copied' : 'Select it';
+                clearTimeout(button._copyTimer);
+                button._copyTimer = setTimeout(() => { button.textContent = 'Copy link'; }, 2200);
+            }
+            if (!copied) {
+                // The clipboard was refused: the address is still here to copy by
+                // hand, which is better than a button that quietly did nothing.
+                showToast('info', 'Copy unavailable',
+                    'Select the address in the card instead: ' + url,
+                    { autoClose: 8000 });
+            }
+        }
         function remixOpenLabel(video) {
             const url = video && (video.url || video.u);
             if (!url) return '';
@@ -8189,13 +8230,21 @@ setTimeout(step,400);
             const tabCount = document.getElementById('remixTabCount');
             if (tabCount) tabCount.textContent = number + ' of ' + total;
             const openButton = document.getElementById('remixOpen');
+            const copyButton = document.getElementById('remixCopy');
+            const url = video.url || video.u || '';
             if (openButton) {
                 const label = remixOpenLabel(video);
-                const url = video.url || video.u || '';
                 openButton.textContent = label || 'Open track';
                 openButton.href = url || '#';
                 openButton.hidden = !label;
             }
+            if (copyButton) {
+                clearTimeout(copyButton._copyTimer);
+                copyButton.textContent = 'Copy link';
+                copyButton.hidden = !url;
+            }
+            const actions = document.querySelector('.remix-actions');
+            if (actions) actions.hidden = !url;
             renderRemixShell();
         }
         function startRemixCards() {

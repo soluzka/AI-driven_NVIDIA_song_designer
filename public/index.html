@@ -753,6 +753,9 @@
             white-space: nowrap;
         }
         .library-song-btn:hover { background: rgba(0, 206, 201, 0.2); }
+        /* The start control is an anchor, because a bookmarklet has to be one: these
+           are the three properties a link does not inherit from a button. */
+        a.library-song-btn { display: inline-block; text-decoration: none; font-family: inherit; }
         /* Beside the song button and always visible: the AI lives on this machine,
            and this is the one control that can bring it up from the page. */
         .wake-btn { opacity: 0.85; }
@@ -1195,19 +1198,23 @@
                      what lets a run see song-gpu-code and song-gpu-weights. The start
                      itself is the button below: one press, not a second page to open. -->
                 <a class="fit-act install-act" href="https://www.kaggle.com/groups/soluzka/pending-invite/C3A131EF-DC2A-46EB-A486-9EAE37944E49" target="_blank" rel="noopener">Join the Kaggle group</a>
-                <button class="library-song-btn install-btn" id="startGpuBtnPanel" onclick="startPoolGpu()"
-                        title="Opens the Kaggle editor on the song GPU notebook, which is the only place its
-                               boot has actually run: set Session options to GPU T4 x2 and press Run All.
-                               The card joins this pool by itself. The batch push is the fallback and
-                               competes with the two sessions Kaggle's queue already holds.">
-                    Start in the Kaggle editor
-                </button>
-                <!-- The editor is Kaggle's page, so no script on this site can press its
-                     Run All. A bookmarklet runs inside that page instead: drag it to the
-                     bookmarks bar once, then press it on the editor. A view-only page has
-                     no Run control, and it says so rather than pretending. -->
-                <a class="fit-act install-act" id="startInEditorBookmarklet"
+                <!-- One control for one start: on this page it opens the editor, and
+                     dragged to the bookmarks bar it presses Run All inside that editor,
+                     because Kaggle runs a cell only from a script on its own page. -->
+                <a class="library-song-btn install-btn" id="startGpuBtnPanel"
                    href="javascript:(function(){
+if(!/kaggle\.com$/i.test(location.hostname)){
+  try{window.open('/edit','_blank','noopener')}catch(e){location.href='/edit'}
+  try{
+    fetch('/api/gpu/start',{method:'POST'}).then(function(a){return a.json()}).then(function(s){
+      if(typeof showToast!=='function')return;
+      showToast('info','The Kaggle editor is open',(s&&s.note)||'Set Session options to GPU T4 x2 and press Run All there. Drag this button to the bookmarks bar and press it on the editor page to do that for you.');
+    });
+  }catch(e){}
+  if(typeof refreshPoolBadge==='function')refreshPoolBadge();
+  if(typeof refreshKaggleDetails==='function')refreshKaggleDetails();
+  return;
+}
 var done=false,editTried=false,navTried=false,started=Date.now();
 var text=function(e){return ((e.getAttribute&&(e.getAttribute('aria-label')||e.getAttribute('title')))||'')+' '+(e.textContent||'')};
 var clickable=function(){return [].slice.call(document.querySelectorAll('button,[role=button],[role=menuitem],a'))};
@@ -1267,8 +1274,12 @@ var step=function(){
 var observer=new MutationObserver(function(){if(!done)step()});
 observer.observe(document.documentElement,{childList:true,subtree:true});
 setTimeout(step,400);
-})()">
-                    Start it in the editor (bookmarklet)
+})()"
+                   title="Opens the Kaggle editor on the song GPU notebook, the only place its
+                          boot has actually run: set Session options to GPU T4 x2 and press Run All.
+                          Drag this button to the bookmarks bar and press it on the editor page to
+                          press Run All for you.">
+                    Start in the Kaggle editor
                 </a>
                 <!-- Said next to the button, because it is the thing that decides what a
                      press gets: a Kaggle account has to exist, and Kaggle ends a session
@@ -6393,57 +6404,6 @@ setTimeout(step,400);
         // account: Kaggle boots it, the service starts and the card joins this pool on
         // its own - no editor opened, no cell to press. Whether a card is free is
         // Kaggle's scheduler, which is why the answer says "accepted", not "running".
-        async function startPoolGpu() {
-            // The control lives in the Get the AI panel: it says what is happening and
-            // cannot fire a second push while one is in flight.
-            const buttons = ['startGpuBtnPanel']
-                .map((id) => document.getElementById(id)).filter(Boolean);
-            const button = buttons.find((b) => !b.disabled);
-            if (!button) return;
-            const was = button.textContent;
-            const label = (text, busy, forButton) => {
-                forButton.textContent = text;
-                forButton.disabled = busy;
-            };
-            label('Opening the Kaggle editor…', true, button);
-            // Opened on the click itself, because a tab opened after an await is what the
-            // browser blocks. This site's /edit redirects to the notebook's editor, and
-            // Kaggle's own session decides whether that is the editor or a view-only page.
-            try { window.open('/edit', '_blank', 'noopener'); } catch (err) {}
-            try {
-                const answer = await fetchBounded('/api/gpu/start', { method: 'POST' }, 40000);
-                const said = await answer.json().catch(() => ({}));
-                if (answer.ok && said.started) {
-                    // Accepted is not running: Kaggle's scheduler hands out the card, and
-                    // the notebook boots and joins this pool on its own once it has one.
-                    label(was, false, button);
-                    showToast('success', 'Kaggle accepted the run',
-                        said.note || 'The notebook boots on Kaggle and the card joins this pool when it does.');
-                } else if (answer.ok && said.route === 'editor') {
-                    // The editor is where this notebook has actually run, so the press opens
-                    // that route instead of claiming a batch run it cannot start.
-                    label(was, false, button);
-                    showToast('info', 'The Kaggle editor is open',
-                        (said.note || 'Set Session options to GPU T4 x2 and press Run All.')
-                        + ' The Start it in the editor bookmarklet presses Run All for you.');
-                } else {
-                    label(was, false, button);
-                    const wait = said.retryInSeconds ? Math.ceil(said.retryInSeconds / 60) + ' minutes' : '';
-                    showToast(answer.status === 429 ? 'info' : 'error', 'Kaggle did not start it',
-                        (said.error || ('the site answered ' + answer.status))
-                        + (wait ? ' Try again in about ' + wait + '.' : ''));
-                }
-            } catch (err) {
-                label(was, false, button);
-                showToast('error', 'Kaggle did not start it', (err && err.message) || 'the request failed');
-            }
-            if (typeof refreshPoolBadge === 'function') refreshPoolBadge();
-            // Kaggle accepts a push before it decides whether a card is free, so the
-            // refusal - the weekly hours being gone - is read back here rather than
-            // assumed from the request having been accepted.
-            if (typeof refreshKaggleDetails === 'function') refreshKaggleDetails();
-        }
-
         async function wakeLocalAI() {
             // The badge keeps the button current except while a press is in flight;
             // this flags exactly that window, however the press ends.

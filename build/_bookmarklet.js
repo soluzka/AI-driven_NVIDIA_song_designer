@@ -1,4 +1,16 @@
 (function(){
+if(!/kaggle\.com$/i.test(location.hostname)){
+  try{window.open('/edit','_blank','noopener')}catch(e){location.href='/edit'}
+  try{
+    fetch('/api/gpu/start',{method:'POST'}).then(function(a){return a.json()}).then(function(s){
+      if(typeof showToast!=='function')return;
+      showToast('info','The Kaggle editor is open',(s&&s.note)||'Set Session options to GPU T4 x2 and press Run All there. Drag this button to the bookmarks bar and press it on the editor page to do that for you.');
+    });
+  }catch(e){}
+  if(typeof refreshPoolBadge==='function')refreshPoolBadge();
+  if(typeof refreshKaggleDetails==='function')refreshKaggleDetails();
+  return;
+}
 var done=false,editTried=false,navTried=false,started=Date.now();
 var text=function(e){return ((e.getAttribute&&(e.getAttribute('aria-label')||e.getAttribute('title')))||'')+' '+(e.textContent||'')};
 var clickable=function(){return [].slice.call(document.querySelectorAll('button,[role=button],[role=menuitem],a'))};

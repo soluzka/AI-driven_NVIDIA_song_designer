@@ -696,7 +696,10 @@ async function startGpu(request, env, url) {
     kernelType: 'script',
     isPrivate: true,
     enableGpu: true,
-    machineShape: 'NvidiaTeslaT4',
+    // T4 x2 is the only free GPU Kaggle hands out: the P100 was retired on
+    // 15 September 2026, and L4, A100, H100 and RTX Pro are for specific
+    // competitions or admins only. Asking for one of those queues just the same.
+    machineShape: String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim(),
     enableInternet: true,
     // The datasets are what make an offline run possible at all.
     datasetDataSources: [

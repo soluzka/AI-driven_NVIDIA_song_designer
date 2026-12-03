@@ -36,6 +36,14 @@ window.ADS_CLIENT = '';
 window.ADS_SLOT = '';
 window.ADS_PREROLL_SLOT = '';
 
+// Third-party inventory: paste an ad tag here - the https URL a network gives you
+// for a placement - and the slot loads it in a sandboxed frame. This is how
+// inventory that is not AdSense arrives (a partner's tag, a network's own JS
+// placement). An empty URL loads nothing. The same values can be pasted in the
+// page's "Connect a network" panel, which keeps them in that browser.
+window.ADS_TAG = '';
+window.ADS_TAG_PREROLL = '';
+
 // Where the song service lives, when not on this origin.
 //
 // Same reasoning as above: song_service/app.py runs ACE-Step and the lyric model

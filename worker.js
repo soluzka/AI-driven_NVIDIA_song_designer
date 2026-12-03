@@ -173,6 +173,13 @@ export default {
       return songProbe(url);
     }
 
+    // The ad collection the page paints from. Kept in KV so a creative changes
+    // without a deploy, and answered with a cache header so the edge serves it
+    // without reaching the Worker for every visitor.
+    if (url.pathname === '/api/ads') {
+      return serveAds(env);
+    }
+
     // Rebuild the KV index snapshot on demand, so the owner does not have to wait
     // for a search to notice it is missing. Guarded by the same key the pool uses.
     if (url.pathname === '/api/index/rebuild' && request.method === 'POST') {
@@ -3516,6 +3523,43 @@ async function bumpStats(env, field, amount) {
   else if (field === 'total_clicks') doc.c += amount;
   await writeCounters(env, doc);
   return statsFromDoc(doc);
+}
+
+// The ad collection: one small document in KV, so a creative is changed by the
+// owner rather than by a deploy. The built-in set answers when KV is empty or
+// cannot be read, which is what keeps the slots painted either way.
+const ADS_KEY = 'ads_collection';
+const DEFAULT_ADS = [
+  {
+    id: 'song-designer',
+    slot: 'any',
+    label: 'Ad \u00b7 this site',
+    title: 'Turn any track into a song',
+    body: 'The Song designer writes and renders a piece from what you found here, on your own machine.',
+    cta: 'Open Song designer',
+    action: 'song-designer',
+  },
+];
+
+async function readAds(env) {
+  if (!env.STATS) return DEFAULT_ADS;
+  try {
+    const doc = await env.STATS.get(ADS_KEY, 'json');
+    if (doc && Array.isArray(doc.ads) && doc.ads.length) return doc.ads;
+  } catch (err) { /* the built-in set answers */ }
+  return DEFAULT_ADS;
+}
+
+async function serveAds(env) {
+  const ads = await readAds(env);
+  return new Response(JSON.stringify({ ads, at: Date.now() }), {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      // Five minutes at the edge: a visitor's slot paints from the cache, so the
+      // collection is cached rather than fetched once per page load per person.
+      'Cache-Control': 'public, max-age=300',
+    },
+  });
 }
 
 function json(body, status) {

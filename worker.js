@@ -143,14 +143,20 @@ export default {
 
     if (POOL_ROUTE.test(url.pathname)) {
       const pool = await readPool(env);
+      // Probed here rather than trusting the read: the list readPool returns keeps a
+      // card that missed one probe, and this is the answer the page counts.
+      const checked = await strictPool(pool);
       return json({
-        count: pool.length,
+        count: checked.live.length,
+        // How many addresses were in the register but did not answer: the difference
+        // between "the pool is empty" and "the pool has entries whose tunnels died".
+        dropped: checked.dropped || undefined,
         // Passed through from the pool Worker: a register that could not be read
         // is not an empty pool, and the page needs to be able to tell the two
         // apart instead of claiming no GPU has joined.
         degraded: Boolean(lastPoolNote),
         error: lastPoolNote || undefined,
-        machines: pool.map((entry) => ({ url: entry.url, seen: entry.seen })),
+        machines: checked.live.map((entry) => ({ url: entry.url, seen: entry.seen })),
       });
     }
 
@@ -1025,6 +1031,43 @@ async function livePool(list) {
   }).map((item) => item.entry);
   poolProbeCache = { at: Date.now(), key, live };
   return live;
+}
+
+// --- what the page counts ----------------------------------------------------
+// livePool forgives one missed probe for a card that answered within two minutes,
+// which is right when choosing where a song goes: a tunnel hiccup must not send the
+// render to another machine. It is wrong for the number the page prints. A session
+// that ended kept its address in the list until the pool register expired it, so the
+// header read "3 GPUs" with one of them already gone, and opening the pool showed a
+// machine whose tunnel had died. /api/song/pool asks each card now and drops whatever
+// does not answer, with no grace and no second chance.
+const POOL_STRICT_MS = 2500;
+// Five seconds, not fifteen: a page that asks twice in one breath should not probe
+// twice, but a card that died has to be out of the count by the next poll.
+const POOL_STRICT_CACHE_MS = 5000;
+let poolStrictCache = { at: 0, key: '', live: [], dropped: 0 };
+
+async function strictPool(list) {
+  if (!Array.isArray(list) || !list.length) return { live: [], dropped: 0 };
+  const key = list.map((entry) => entry.url).join(' ');
+  if (poolStrictCache.key === key && Date.now() - poolStrictCache.at < POOL_STRICT_CACHE_MS) {
+    return poolStrictCache;
+  }
+  // All the probes at once: the page gives this route eight seconds, and one dead
+  // tunnel after another would spend that budget before reaching a live card.
+  const verdicts = await Promise.all(list.map(async (entry) => ({
+    entry,
+    verdict: await poolVerdict(entry.url, POOL_STRICT_MS),
+  })));
+  const live = [];
+  for (const item of verdicts) {
+    if (item.verdict === 'alive') {
+      poolLastOk.set(item.entry.url, Date.now());
+      live.push(item.entry);
+    }
+  }
+  poolStrictCache = { at: Date.now(), key, live, dropped: list.length - live.length };
+  return poolStrictCache;
 }
 
 async function writePool(env, pool) {

@@ -466,116 +466,12 @@ function gpuKernelNotebook(joinKey, codeDataset, weightsDataset, machineShape) {
   });
 }
 
-function gpuKernelScriptOnline(joinKey) {
-  return [
-    'import os, re, socket, subprocess, sys',
-    '',
-    'JOIN_KEY = ' + JSON.stringify(joinKey || ''),
-    "REPO = 'https://github.com/soluzka/AI-driven_NVIDIA_song_designer.git'",
-    '',
-    '# Kaggle turns off the internet (and the GPU) on an account that has not had a',
-    '# phone number verified, and a push that asks for it is simply run without it.',
-    '# The first run died at "Could not resolve host: github.com" and said nothing',
-    '# about why, so this says it plainly before anything else.',
-    'def internet():',
-    '    try:',
-    "        socket.create_connection(('github.com', 443), timeout=10).close()",
-    '        return True',
-    '    except Exception as exc:',
-    "        print('NO INTERNET in this kernel:', exc, flush=True)",
-    "        print('Kaggle disables internet and GPU until the account has a verified phone number:', flush=True)",
-    "        print('  kaggle.com/settings -> Phone Verification. Then start the GPU again from the site.', flush=True)",
-    '        return False',
-    '',
-    'if not internet():',
-    '    sys.exit(2)',
-    '',
-    'def sh(cmd, **kw):',
-    "    print('+', cmd, flush=True)",
-    '    subprocess.check_call(cmd, **kw)',
-    '',
-    "if not os.path.isdir('repo'):",
-    "    sh(['git', 'clone', '--depth', '1', REPO, 'repo'])",
-    "os.chdir('repo')",
-    "cell = os.path.join('public', 'song_gpu_cell.py')",
-    "source = open(cell, encoding='utf-8').read()",
-    "source = re.sub(r'^JOIN_KEY\\s*=\\s*.*$', 'JOIN_KEY = ' + repr(JOIN_KEY), source, count=1, flags=re.M)",
-    "boot = '/kaggle/working/boot.py' if os.path.isdir('/kaggle/working') else 'boot.py'",
-    "open(boot, 'w', encoding='utf-8').write(source)",
-    'print(\'boot: \' + boot + \' (join key \' + (\'set\' if JOIN_KEY else \'empty\') + \')\', flush=True)',
-    "sh([sys.executable, boot])",
-    '',
-  ].join('\n');
-}
-
-// The kernel's latest run, as Kaggle reports it. The list carries when it last ran;
-// /kernels/status carries how that run is going and, when it failed, why. The
-// path form /kernels/status/<owner>/<slug> answers 404 - the parameters are the
-// only form that works - which is why the site used to know only the start time
-// and counted a run Kaggle never gave a card to as a boot.
-async function kaggleStatus(env, auth) {
-  const run = { lastRunTime: null, state: '', failure: '' };
-  try {
-    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/list?user='
-      + encodeURIComponent(auth.handle), { headers: { authorization: auth.header } });
-    if (answer.ok) {
-      const body = await answer.json();
-      const mine = Array.isArray(body) ? body.find((k) => String(k.ref || '').endsWith('/' + GPU_SLUG)) : null;
-      // Deliberately no ref: it is "<handle>/song-gpu-pool", and this route is public.
-      // The account name is not something this site hands out.
-      run.lastRunTime = (mine && mine.lastRunTime) || null;
-    }
-  } catch (err) {}
-  try {
-    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/status?userName='
-      + encodeURIComponent(auth.handle) + '&kernelSlug=' + GPU_SLUG,
-      { headers: { authorization: auth.header } });
-    if (answer.ok) {
-      const body = await answer.json();
-      run.state = String((body && body.status) || '').toLowerCase();
-      run.failure = String((body && body.failureMessage) || '').trim().slice(0, 300);
-    }
-  } catch (err) {}
-  return run;
-}
-
-// The reason a run ended, in Kaggle's words. The status answer names the state but
-// not always the cause, and the cause is what a visitor needs, so the kernel's own
-// log is read when the failure text is empty.
-async function kaggleFailureLine(auth, run) {
-  if (!run || !/error|fail|cancel/.test(run.state || '')) return '';
-  if (run.failure) return run.failure;
-  try {
-    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/output?userName='
-      + encodeURIComponent(auth.handle) + '&kernelSlug=' + GPU_SLUG,
-      { headers: { authorization: auth.header } });
-    if (!answer.ok) return '';
-    const body = await answer.json();
-    const log = String((body && body.log) || '');
-    const line = log.split('\n').map((l) => l.trim()).filter(Boolean)
-      .filter((l) => GPU_QUOTA.test(l) || /^error|exceeded|refused/i.test(l)).pop();
-    return (line || '').slice(0, 300);
-  } catch (err) {
-    return '';
-  }
-}
-
 function runBegan(run) {
   return Date.parse((run && run.lastRunTime) || '') || 0;
 }
 
 // A run Kaggle is still holding: queued, or running. An empty state means the
 // status call could not be read, and then the clocks are all there is to go on.
-function runAlive(run) {
-  const state = String((run && run.state) || '');
-  return !state || state === 'queued' || state === 'running';
-}
-
-// What to say about a run that never got a card, or '' when one may still come.
-// `lastStart` is this deployment's last accepted push, and it is the clock that
-// matters: Kaggle leaves lastRunTime at the last run that actually started, so a
-// press that is still queued carries a stale one - the run it names may be days
-// old, and judging the press by it hid exactly the case this is here for.
 function refusedRun(run, failure, lastStart, joined) {
   if (!run) return '';
   const began = runBegan(run);

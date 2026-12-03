@@ -1095,8 +1095,9 @@
         </div>
         <!-- Filled from /api/song/pool whenever it is opened. -->
         <div class="pool-menu" id="poolMenu" hidden></div>
-        <!-- There is no Start Kaggle button here: it lives in the Get the AI panel,
-             under the free-GPU option. The header keeps the two pool chips. -->
+        <!-- There is no Start Session button here: the Kaggle control lives in the
+             Get the AI panel, under the free-GPU option. The header keeps the two
+             pool chips. -->
     </div>
 
     <!-- Search Section -->
@@ -1194,8 +1195,9 @@
                      the T4 session by hand than have the site start one for them. -->
                 <a class="fit-act install-act" href="https://www.kaggle.com/code/bob21savage/song-gpu-pool" target="_blank" rel="noopener">Open the Kaggle kernel</a>
                 <button class="library-song-btn install-btn" id="startGpuBtnPanel" onclick="startPoolGpu()"
-                        title="Starts a free Kaggle GPU that runs the song model, opens a tunnel and joins the pool">
-                    Start Kaggle
+                        title="Saves the Kaggle notebook with the current script and opens the editor. It does
+                               not start a GPU: Start Session in the editor is the click that does.">
+                    Save script · open editor
                 </button>
                 <!-- Said next to the button, because it is the thing that decides what a
                      press gets: a Kaggle account has to exist, and Kaggle ends a session
@@ -1227,8 +1229,10 @@
                     • <strong>A Linux box or server with an NVIDIA card</strong>: the same notebook cell
                     runs there, or install <span class="mono">song_service/requirements.txt</span> and run
                     <span class="mono">app.py --role song</span>; a tunnel is what makes it reachable.<br>
-                    • <strong>Kaggle</strong>: <strong>Start Kaggle</strong> uses the pool owner's Kaggle
-                    account, so it starts a card of theirs — not one under your name.<br>
+                    • <strong>Kaggle</strong>: <strong>Save script · open editor</strong> saves the
+                    notebook under the pool owner's Kaggle account and opens the editor; pressing
+                    <strong>Start Session</strong> there is what asks Kaggle for a card of theirs — not
+                    one under your name.<br>
                     • <strong>Colab</strong>: any Google account can open the notebook and press Run all on
                     a free T4; without <strong>SONG_JOIN_KEY</strong> the card stays private and prints an
                     address, with it the card joins this pool.<br>
@@ -1237,8 +1241,8 @@
                     • <strong>Phone or tablet</strong>: nothing to install; use this page, which is what the
                     pool is for.
                     <br><br>
-                    <strong>Start Kaggle</strong> — this card is shared instead: it runs here for
-                    everybody and joins this pool, so it needs a Kaggle account. Kaggle gives you
+                    <strong>Save script · open editor</strong> — that card is shared once it runs: it
+                    serves everybody and joins this pool, so it needs a Kaggle account. Kaggle gives you
                     <strong>30 hours a week</strong> of GPU time: when that runs out the card stops, the
                     tunnel closes and this pool loses that machine — start another one from here.
                     <br><br>
@@ -5560,8 +5564,8 @@
                 text.textContent = count
                     ? (count === 1 ? 'Pool · 1 GPU' : 'Pool · ' + count + ' GPUs') + ' · auto'
                     : 'Pool · 0 GPUs · ' + (booting ? 'starting ' + booting + 'm' : 'idle');
-                // Start Kaggle stays where it is, pool empty or not: it lives in the
-                // Get the AI panel, which is where someone goes to add a card, and
+                // The Kaggle control stays where it is, pool empty or not: it lives in
+                // the Get the AI panel, which is where someone goes to add a card, and
                 // hiding it whenever any machine was online meant the option could
                 // not be found at all while one was.
                 if (chip) {
@@ -5576,7 +5580,8 @@
                             ? 'A machine was started ' + booting + ' minute' + (booting === 1 ? '' : 's')
                                 + ' ago and has not announced itself yet. A boot loads the weights, '
                                 + 'starts the voice, then opens the tunnel last - ten to fifteen minutes is normal.'
-                            : 'No machine has joined yet. Press Start Kaggle, or run the free-GPU notebook.';
+                            : 'No machine has joined yet. Save the script and press Start Session in '
+                                + 'the editor, or run the free-GPU notebook.';
                 }
             } catch (err) {
                 text.textContent = 'Pool · offline';
@@ -5614,7 +5619,7 @@
                     box.textContent = (why
                         ? 'Kaggle refused the run: ' + why
                         : 'Kaggle never gave the run a GPU: ' + (info.error || 'it did not start'))
-                        + ' · nothing was started, so Start Kaggle is open again';
+                        + ' · nothing was started, so the button is ready again';
                     return;
                 }
                 const started = Number(info.lastStart) || 0;
@@ -6311,10 +6316,10 @@
             }
         }
 
-        // Start Kaggle from the site. Kaggle's API can boot a free GPU on its own -
-        // Colab's cannot, it needs a person to press Run all - so this asks the
-        // Worker to push and start the same boot the Colab notebook runs: clone the
-        // repo, run the song service, open a tunnel, join this pool.
+        // The Kaggle control. It saves the notebook with the current script, without
+        // running it, and opens the editor. Kaggle's API can only create a batch
+        // version, and that queue is stuck for everyone, so the start itself is the
+        // editor's Start Session - and the label says exactly that, not "start".
         async function startPoolGpu() {
             // The control lives in the Get the AI panel: it says what is happening and
             // cannot fire a second push while one is in flight.
@@ -6327,7 +6332,7 @@
                 forButton.textContent = text;
                 forButton.disabled = busy;
             };
-            label('Asking Kaggle…', true, button);
+            label('Saving the script…', true, button);
             try {
                 const answer = await fetchBounded('/api/gpu/start', { method: 'POST' }, 40000);
                 const said = await answer.json().catch(() => ({}));
@@ -6336,26 +6341,19 @@
                     // opened, where Start Session is the one click that asks for a card.
                     label(was, false, button);
                     window.open(said.editor, '_blank', 'noopener');
-                    showToast('success', 'The Kaggle script was updated',
+                    showToast('success', 'Script saved, editor opened',
                         (said.note || 'The editor has the new script.')
-                        + ' Press Start Session there, then Run All.');
-                } else if (answer.ok && said.started) {
-                    label('GPU starting…', true, button);
-                    showToast('success', 'A GPU is starting',
-                        'Kaggle is booting a free GPU. It joins the pool by itself once its model is '
-                        + 'loaded, which takes a few minutes on a fresh machine; this page picks it up '
-                        + 'on the next check.');
-                    setTimeout(() => label(was, false, button), 20000);
+                        + ' Start Session there is the click that asks Kaggle for a GPU.');
                 } else {
                     label(was, false, button);
                     const wait = said.retryInSeconds ? Math.ceil(said.retryInSeconds / 60) + ' minutes' : '';
-                    showToast(answer.status === 429 ? 'info' : 'error', 'No GPU was started',
+                    showToast(answer.status === 429 ? 'info' : 'error', 'The script was not saved',
                         (said.error || ('the site answered ' + answer.status))
                         + (wait ? ' Try again in about ' + wait + '.' : ''));
                 }
             } catch (err) {
                 label(was, false, button);
-                showToast('error', 'No GPU was started', (err && err.message) || 'the request failed');
+                showToast('error', 'The script was not saved', (err && err.message) || 'the request failed');
             }
             if (typeof refreshPoolBadge === 'function') refreshPoolBadge();
             // Kaggle accepts a push before it decides whether a card is free, so the

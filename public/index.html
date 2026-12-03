@@ -7590,14 +7590,29 @@ setTimeout(step,400);
         let statsFromSession = false;
 
         function sessionPayload(query, found) {
-            const rows = (found.results || []).slice(0, 300).map(row => ({
-                url: row.url,
-                title: row.title,
-                description: String(row.description || '').slice(0, 300),
-                thumbnail: row.thumbnail,
-                duration: row.duration,
-                source: row.source,
-            }));
+            const rows = (found.results || []).slice(0, 300).map(row => {
+                // The category travels with the saved song, otherwise a reload put
+                // the search back with no genres and the remix card could only say
+                // it matched the search. Its evidence and alternatives are left
+                // out here: the name, the kind and the fit are what the card reads.
+                const stored = row.genre || row.g;
+                return {
+                    url: row.url,
+                    title: row.title,
+                    description: String(row.description || '').slice(0, 300),
+                    thumbnail: row.thumbnail,
+                    duration: row.duration,
+                    source: row.source,
+                    genre: stored && typeof stored === 'object'
+                        ? {
+                            genre: stored.genre || stored.n || '',
+                            kind: stored.kind || stored.k || '',
+                            confidence: typeof stored.confidence === 'number' ? stored.confidence
+                                : (typeof stored.c === 'number' ? stored.c : 0),
+                        }
+                        : null,
+                };
+            });
             return {
                 query: query,
                 total: found.total || rows.length,
@@ -7749,7 +7764,10 @@ setTimeout(step,400);
                 indexStats ? indexStats.total_videos : 0,
                 [note || 'restored from your last visit']
             );
-            appendResults(saved.results.map(row => Object.assign({ score: 1, genre: null }, row)));
+            // The row's own category is kept, and no relevance figure is made up:
+            // a restored card used to show "Relevance: 100%" for every song, a
+            // number nothing measured, while its genre was thrown away.
+            appendResults(saved.results.map(row => Object.assign({ score: 0 }, row)));
             return true;
         }
 

@@ -5545,7 +5545,10 @@
                             // never got a card, and calling that a boot kept the badge
                             // amber, and the press refused, for ninety minutes.
                             const runState = String((gpuInfo.status && gpuInfo.status.state) || '').toLowerCase();
-                            const alive = !runState || runState === 'queued' || runState === 'running';
+                            // A run Kaggle has held in its queue without a container is not
+                            // booting, and amber "starting 40m" claimed otherwise.
+                            const alive = !gpuInfo.stalled
+                                && (!runState || runState === 'queued' || runState === 'running');
                             const pressed = Number(gpuInfo.lastStart) || 0;
                             const ran = Date.parse(String((gpuInfo.status && gpuInfo.status.lastRunTime) || '')) || 0;
                             const last = alive && !gpuInfo.refused ? Math.max(pressed, ran) : 0;
@@ -5632,10 +5635,16 @@
                 // the wait is Kaggle's capacity, not this account's allowance.
                 if (runState === 'queued' && started) {
                     const waited = Math.max(1, Math.round((Date.now() - started) / 60000));
-                    box.textContent = 'Kaggle: account connected · queued ' + waited + ' min,'
-                        + ' no GPU assigned yet - that is Kaggle\'s queue, not the weekly hours'
-                        + hours
-                        + '. The free-GPU notebook above starts a card without waiting for it.';
+                    // A queue that outlives the window is not a queue. Saying "queued 90 min"
+                    // every minute is how an idle pool looked like one about to come up.
+                    box.textContent = info.stalled
+                        ? 'Kaggle: queued ' + waited + ' min and has never allocated a GPU - nothing is '
+                            + 'starting' + hours + '. That is Kaggle not scheduling the account: check '
+                            + 'kaggle.com/settings for phone verification, or run the free-GPU notebook above.'
+                        : 'Kaggle: account connected · queued ' + waited + ' min,'
+                            + ' no GPU assigned yet - that is Kaggle\'s queue, not the weekly hours'
+                            + hours
+                            + '. The free-GPU notebook above starts a card without waiting for it.';
                     return;
                 }
                 box.textContent = 'Kaggle: '

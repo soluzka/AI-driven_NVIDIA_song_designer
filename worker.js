@@ -685,6 +685,24 @@ async function startGpu(request, env, url) {
     };
     if (quota) body.quota = quota;
     if (seen.refused) body.error = seen.refused;
+    // Judged by the run's own clock, not by this deployment's press: a version pushed
+    // to Kaggle by hand (or "Run all" in its notebook) has no press here, and the
+    // earlier rule skipped it entirely, so it stayed "queued" on the page for hours.
+    const runState = String((seen.run && seen.run.state) || '').toLowerCase();
+    const began = runBegan(seen.run);
+    if (runState === 'queued' && began) {
+      const queuedMinutes = Math.floor((Date.now() - began) / 60000);
+      body.queuedMinutes = queuedMinutes;
+      if (queuedMinutes >= GPU_QUEUE_STALL_MS / 60000) {
+        body.stalled = true;
+        if (!body.error) {
+          body.error = 'Kaggle has held this run in its queue for ' + queuedMinutes
+            + ' minutes without starting it: no container, no log, no GPU time used. That is Kaggle '
+            + 'not scheduling the account, not a boot in progress - Start Kaggle and the free-GPU '
+            + 'notebook are both still open.';
+        }
+      }
+    }
     return body;
   };
 

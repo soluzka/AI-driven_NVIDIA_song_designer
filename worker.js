@@ -542,6 +542,13 @@ async function kaggleFailureLine(auth, run) {
 // reserved: "/api/v1/kernels/quota" answers timeUsed and timeReserved, and a reserved
 // time of zero means no session is holding a card - which is how a refused press that
 // claims two sessions is told apart from a machine that is really running.
+// A cell is compared after its line endings are made the same: Kaggle stores LF and
+// the checked-in copy is CRLF, and comparing them raw reported a match as a mismatch.
+function sameCell(left, right) {
+  const tidy = (value) => String(value || '').replace(/\r\n/g, '\n').trim();
+  return tidy(left) === tidy(right);
+}
+
 async function kaggleQuota(auth) {
   try {
     const answer = await fetch('https://www.kaggle.com/api/v1/kernels/quota',
@@ -672,7 +679,7 @@ async function startGpu(request, env, url) {
       const cell = String(Array.isArray(first.source) ? first.source.join('') : (first.source || ''));
       listed = {
         chars: cell.length,
-        sameAsVersion16: cell.trim() === listedScript.trim(),
+        sameAsVersion16: sameCell(cell, listedScript),
       };
     }
   } catch (err) {}
@@ -801,7 +808,7 @@ async function startGpu(request, env, url) {
       const source = String(Array.isArray(first.source) ? first.source.join('') : (first.source || ''));
       stored = {
         chars: source.length,
-        sameAsVersion16: source.trim() === intended.trim(),
+        sameAsVersion16: sameCell(source, intended),
         kaggle: (notebook && notebook.metadata && notebook.metadata.kaggle) || null,
       };
     }

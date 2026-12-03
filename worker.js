@@ -681,10 +681,11 @@ async function startGpu(request, env, url) {
     ),
     language: 'python',
     kernelType: 'notebook',
-    // Quick Save: the version is created and no cell runs, so this never adds another
-    // queued GPU version. The editor loads the saved code, and Start Session there is
-    // the one click that asks Kaggle for a card.
-    kernelExecutionType: 'QUICK_SAVE',
+    // Save & Run All: the version is created and Kaggle boots it, so the machine
+    // starts the service and joins the pool on its own - no editor, no cell to run.
+    // What Kaggle then does with the request is its own queue, and this account has
+    // watched that queue sit for a day.
+    kernelExecutionType: 'SAVE_AND_RUN_ALL',
     isPrivate: true,
     enableGpu: true,
     // T4 x2 is the only free GPU Kaggle hands out: the P100 was retired on
@@ -726,14 +727,16 @@ async function startGpu(request, env, url) {
   }
 
   const editor = 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG + '/edit';
-  // Nothing was asked of Kaggle's GPU pool: a saved version is not a run, so no card
-  // is requested, nothing is queued, and no weekly hours are spent.
+  // Kaggle accepted the run. That is all it means: the card is handed out by its
+  // scheduler, so "accepted" is not "running", and the queue length is not ours to
+  // shorten. The run page is where its state is read.
   return json({
     configured: true,
-    started: false,
-    saved: Boolean(pushed),
+    started: Boolean(pushed),
     editor,
-    note: 'The script was saved as a new version without running it, so no GPU run was queued.',
+    run: 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG,
+    note: 'Kaggle accepted the run. It boots the notebook on its own and the machine '
+      + 'joins the pool when it does; Kaggle decides when a card is free.',
     said,
   });
 }

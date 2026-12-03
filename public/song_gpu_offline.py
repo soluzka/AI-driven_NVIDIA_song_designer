@@ -149,6 +149,24 @@ def health_summary(state):
             + ' checkpoint_present=' + str(state.get('checkpoint_present')))
 
 
+def card_facts(state):
+    """The card and the precision the load ran on, said where a failure is reported.
+
+    A run that ends at SystemExit 4 said only "the model failed to load" and a log
+    tail. Whether it failed on a T4 at float16 or on the CPU at a missing checkpoint
+    is the first thing that decides what to do about it, and /health already knows.
+    """
+    if not state:
+        return 'no readable /health, so the card and the dtype are unknown'
+    facts = str(state.get('gpu') or '(no GPU name)') + ' on ' + str(state.get('device') or '?')
+    if state.get('vram_gb'):
+        facts += ', ' + str(state['vram_gb']) + ' GB'
+    facts += ('; dtype it chose ' + str(state.get('dtype'))
+              + ' (ACE_DTYPE=' + str(state.get('dtype_setting')) + ')')
+    facts += '; checkpoint_present=' + str(state.get('checkpoint_present'))
+    return facts
+
+
 def mount(name, root='/kaggle/input'):
     """The first mounted path that ends with this name, or ''. The root is a parameter
     so the search can be exercised against a folder that is not a Kaggle mount."""
@@ -394,50 +412,89 @@ if lyrics:
 say('weights:', weights)
 
 # --- the service ------------------------------------------------------------
+# A warm failure used to end the run there and then. It is retried once at float16
+# first: bfloat16 has no kernel on a T4 (compute 7.5), and a load that picked it
+# would otherwise cost the whole session for want of a second attempt.
 os.environ.update(SONG_PORT=str(PORT), SONG_HOST='0.0.0.0', SONG_WARM='1')
-log = open(os.path.join(WORK, 'song.log'), 'w')
-proc = subprocess.Popen([sys.executable, 'app.py', '--role', 'song'], cwd=SERVICE,
-                        stdout=log, stderr=subprocess.STDOUT)
-health = ''
-state = {}
-for attempt in range(36):
-    answered = False
+song_log = os.path.join(WORK, 'song.log')
+
+
+def show_song_log(tail):
     try:
-        with urllib.request.urlopen('http://127.0.0.1:%d/health' % PORT, timeout=5) as answer:
-            health = answer.read().decode()
-        answered = True
-    except Exception:
-        pass
-    try:
-        state = json.loads(health) if health.strip().startswith('{') else {}
-    except ValueError:
-        state = {}
-    # /health answers while the model is still warming, so the first reply proves the
-    # service is up and nothing more: stay in the loop until "loaded" is true, or the
-    # service stops claiming it is warming, or the three minutes are gone.
-    if answered and (state.get('loaded') or not state.get('warming')):
-        break
-    if attempt and attempt % 6 == 0:
-        say('  waiting for', 'the model to load' if answered else '/health', '...',
-            str(attempt * 5) + 's')
-        if answered:
-            say('   ', health_summary(state))
-    time.sleep(5)
+        say(open(song_log).read()[-tail:])
+    except OSError as exc:
+        say('  no song.log:', exc)
+
+
+def boot_service(mode):
+    """Start the song service and wait for /health: (proc, health, state)."""
+    log = open(song_log, mode)
+    proc = subprocess.Popen([sys.executable, 'app.py', '--role', 'song'], cwd=SERVICE,
+                            stdout=log, stderr=subprocess.STDOUT)
+    health = ''
+    state = {}
+    for attempt in range(36):
+        answered = False
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:%d/health' % PORT, timeout=5) as answer:
+                health = answer.read().decode()
+            answered = True
+        except Exception:
+            pass
+        try:
+            state = json.loads(health) if health.strip().startswith('{') else {}
+        except ValueError:
+            state = {}
+        # /health answers while the model is still warming, so the first reply proves the
+        # service is up and nothing more: stay in the loop until "loaded" is true, or the
+        # service stops claiming it is warming, or the three minutes are gone.
+        if answered and (state.get('loaded') or not state.get('warming')):
+            break
+        if attempt and attempt % 6 == 0:
+            say('  waiting for', 'the model to load' if answered else '/health', '...',
+                str(attempt * 5) + 's')
+            if answered:
+                say('   ', health_summary(state))
+        time.sleep(5)
+    return proc, health, state
+
+
+proc, health, state = boot_service('w')
 if not health:
     say('the service did not answer within 3 minutes. End of song.log:')
-    try:
-        say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
-    except OSError:
-        pass
+    show_song_log(2500)
     raise SystemExit(2)
 say('service:', health_summary(state))
+
+if not state.get('loaded') and state.get('warm_failed'):
+    say('the model failed to load, so a song would not render yet.')
+    say('what the loader said:', state.get('warm_failed'))
+    say('the card:', card_facts(state))
+    say('end of song.log:')
+    show_song_log(3000)
+    say('trying the load once more with ACE_DTYPE=float16 ...')
+    proc.terminate()
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    # The port has to be free before the retry binds it again.
+    time.sleep(3)
+    os.environ['ACE_DTYPE'] = 'float16'
+    proc, health, state = boot_service('a')
+    if not health:
+        say('the retry did not answer within 3 minutes. End of song.log:')
+        show_song_log(2500)
+        raise SystemExit(2)
+    say('service:', health_summary(state))
+
 if not state.get('loaded'):
     if state.get('warm_failed'):
-        say('the model failed to load, so a song would not render. End of song.log:')
-        try:
-            say(open(os.path.join(WORK, 'song.log')).read()[-2000:])
-        except OSError:
-            pass
+        say('the model failed to load on both attempts, so a song would not render.')
+        say('what the loader said:', state.get('warm_failed'))
+        say('the card:', card_facts(state))
+        say('end of song.log:')
+        show_song_log(3000)
         # A machine that cannot load is not a pool machine. Staying alive holds the
         # card for twelve hours and spends the week's quota on nothing, so the run
         # ends here - which is also what saves this version's output.

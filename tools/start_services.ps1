@@ -392,11 +392,24 @@ function Ensure-TunnelConfig([string]$path) {
 # card through the edge, so a loopback check says yes while every visitor gets 530. An
 # address is only written down or published after this has answered.
 function Test-TunnelHealth([string]$address, [int]$Tries = 1) {
-    if (-not $address) { return $false }
+    # One line, no spaces, and only an http(s) address. A value read back from a
+    # log or a file could carry a second line or a stray character, and curl was
+    # then handed no URL at all: its "curl: (2) no URL specified" was printed as
+    # a PowerShell error, and the start went on with no address confirmed.
+    $address = ("$address" -split "`n")[0].Trim()
+    if ($address -notmatch '^https?://') { return $false }
     $target = $address.TrimEnd('/') + '/health'
     for ($t = 0; $t -lt $Tries; $t++) {
-        $code = & curl.exe -s -o NUL -w '%{http_code}' --max-time 12 $target 2>$null
-        if ("$code".Trim() -eq '200') { return $true }
+        # Named arguments, and the status captured as text: a failing curl must be
+        # a failed check, never an error in the transcript of a start.
+        $code = ''
+        try {
+            $code = (& curl.exe --silent --output NUL --write-out '%{http_code}' `
+                    --max-time 12 --url "$target" 2>$null | Out-String).Trim()
+        } catch {
+            $code = ''
+        }
+        if ($code -eq '200') { return $true }
         if ($t -lt ($Tries - 1)) { Start-Sleep -Seconds 3 }
     }
     return $false

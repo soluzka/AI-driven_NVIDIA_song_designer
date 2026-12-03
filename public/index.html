@@ -8532,6 +8532,16 @@ setTimeout(step,400);
                         showToast('error', 'This device is not authorised', NOT_PAIRED, { autoClose: 15000 });
                         return;
                     }
+                    // This host has no embed, so the downloader on this PC is what plays
+                    // it - and on an https page that downloader is reached through the
+                    // tunnel, not loopback. Nothing answering is the service being off,
+                    // which is a different thing from this video being unplayable.
+                    if (err && /no address answered/i.test(String(err.message || err))) {
+                        showToast('error', 'The downloader on this PC is not running',
+                            'Start it with tools\\start_services.ps1, or use "Open" on the card.',
+                            { autoClose: 15000 });
+                        return;
+                    }
                     showToast('error', 'The video would not play here',
                         'It is on the source site - use "Open" on the card.');
                     return;

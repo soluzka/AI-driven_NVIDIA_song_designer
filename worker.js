@@ -549,6 +549,26 @@ function sameCell(left, right) {
   return tidy(left) === tidy(right);
 }
 
+// What a run actually reads from a notebook: its cell, and the metadata beside it. The
+// editor saved this kernel once with isGpuEnabled: false and its own old cell, so a
+// comparison of cells alone called a document that boots on the CPU a match.
+function notebookFacts(notebook) {
+  const cells = (notebook && notebook.cells) || [];
+  const first = cells[0] || {};
+  const cell = String(Array.isArray(first.source) ? first.source.join('') : (first.source || ''));
+  const metadata = (notebook && notebook.metadata) || {};
+  const kaggle = metadata.kaggle || {};
+  return {
+    cell,
+    chars: cell.length,
+    gpuOn: kaggle.isGpuEnabled === true,
+    accelerator: String(kaggle.accelerator || ''),
+    sourceType: String(kaggle.sourceType || ''),
+    hasKernelspec: Boolean(metadata.kernelspec && metadata.kernelspec.name),
+    sources: Array.isArray(kaggle.dataSources) ? kaggle.dataSources.length : 0,
+  };
+}
+
 async function kaggleQuota(auth) {
   try {
     const answer = await fetch('https://www.kaggle.com/api/v1/kernels/quota',
@@ -674,12 +694,14 @@ async function startGpu(request, env, url) {
     if (answer.ok) {
       const read = await answer.json();
       const notebook = JSON.parse(String((read.blob && read.blob.source) || ''));
-      const cells = (notebook && notebook.cells) || [];
-      const first = cells[0] || {};
-      const cell = String(Array.isArray(first.source) ? first.source.join('') : (first.source || ''));
+      const facts = notebookFacts(notebook);
       listed = {
-        chars: cell.length,
-        sameAsVersion16: sameCell(cell, listedScript),
+        chars: facts.chars,
+        sameAsVersion16: sameCell(facts.cell, listedScript),
+        gpuOn: facts.gpuOn,
+        accelerator: facts.accelerator,
+        hasKernelspec: facts.hasKernelspec,
+        sources: facts.sources,
       };
     }
   } catch (err) {}
@@ -691,7 +713,12 @@ async function startGpu(request, env, url) {
   // ?force=1 pushes anyway: a queued run that never gets a card is exactly when
   // another version has to be tried, and the reuse below would otherwise refuse.
   const force = url.searchParams.get('force') === '1';
-  const busy = !force && (heldState === 'queued' || heldState === 'running');
+  // The reuse is for a document that is ready to run and a run Kaggle already holds.
+  // A stored notebook whose metadata turns the GPU off, or that lost its cell, is not
+  // ready however busy the queue is: that one is pushed again, which is the only way
+  // the pushed version gets corrected.
+  const intact = Boolean(listed && listed.sameAsVersion16 && listed.gpuOn && listed.hasKernelspec);
+  const busy = !force && intact && (heldState === 'queued' || heldState === 'running');
   if (busy) {
     return json({
       configured: true,
@@ -700,10 +727,9 @@ async function startGpu(request, env, url) {
       status: held.run,
       quota: await kaggleQuota(auth),
       stored: listed,
-      note: 'Kaggle is already holding a run of this kernel (state: ' + heldState + '), so '
-        + 'this press wrote nothing and queued nothing: a second request would only wait '
-        + 'behind the first. The listed version is read back and stored.sameAsVersion16 says '
-        + 'whether it is the version-16 boot.',
+      note: 'Kaggle is already holding a run of this kernel (state: ' + heldState + '), and the '
+        + 'stored notebook is the version-16 boot with its GPU, so this press wrote nothing and '
+        + 'queued nothing: a second request would only wait behind the first.',
     });
   }
   // One shape name, used twice: the API field and the notebook's own metadata, so a
@@ -803,7 +829,7 @@ async function startGpu(request, env, url) {
   }
 
   // What Kaggle actually stored for the version just written: the pull is the copy a run
-  // reads, so it is compared with the boot this press sent rather than assumed to match.
+  // reads, and it carries the metadata beside the cell, so both are read back here.
   let version = null;
   try {
     const saved = JSON.parse(said || '{}');
@@ -816,30 +842,29 @@ async function startGpu(request, env, url) {
       { headers: { authorization: auth.header } });
     if (answer.ok) {
       const read = await answer.json();
-      const notebook = JSON.parse(String((read.blob && read.blob.source) || ''));
-      const cells = (notebook && notebook.cells) || [];
-      const first = cells[0] || {};
-      const source = String(Array.isArray(first.source) ? first.source.join('') : (first.source || ''));
+      const facts = notebookFacts(JSON.parse(String((read.blob && read.blob.source) || '')));
       stored = {
-        chars: source.length,
-        sameAsVersion16: sameCell(source, intended),
-        kaggle: (notebook && notebook.metadata && notebook.metadata.kaggle) || null,
+        chars: facts.chars,
+        sameAsVersion16: sameCell(facts.cell, intended),
+        gpuOn: facts.gpuOn,
+        accelerator: facts.accelerator,
+        hasKernelspec: facts.hasKernelspec,
+        sources: facts.sources,
       };
     }
   } catch (err) {}
-  const note = queued
-    ? 'Kaggle already holds a run of this kernel, so this press wrote the next version and read it back: stored.sameAsVersion16 is that copy compared with the boot version 16 ran. The version starts when a card frees; another press would only queue a session behind it.'
-    : 'Kaggle accepted the run. It boots the notebook on its own and the machine joins the pool when it does; Kaggle decides when a card is free.';
   const editor = 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG + '/edit';
   return json({
     configured: true,
-    started: !queued,
-    queued,
+    started: true,
     version,
     stored,
     editor,
     run: 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG,
-    note,
+    note: 'Kaggle accepted the run and wrote version ' + (version || '?') + '. It boots the '
+      + 'notebook on its own and the machine joins the pool when it does; Kaggle decides when '
+      + 'a card is free. stored is that version read back: the cell compared with the '
+      + 'version-16 boot, and the GPU metadata a run reads.',
     said,
   });
 }

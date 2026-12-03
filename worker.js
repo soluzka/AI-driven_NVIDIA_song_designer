@@ -733,9 +733,22 @@ async function startGpu(request, env, url) {
       body: JSON.stringify(body),
     });
     said = (await answer.text()).slice(0, 400);
-    pushed = answer.ok;
-    if (!answer.ok) {
-      return json({ configured: true, started: false, error: 'Kaggle refused the run: ' + said }, 502);
+    // HTTP 200 is not a started run: Kaggle answers a refusal in the body, with
+    // errorNullable set and versionNumber 0. "Maximum batch GPU session count of 2
+    // reached" arrived exactly like that, and the page called it a start.
+    let refusal = '';
+    try {
+      const body = JSON.parse(said);
+      refusal = String((body && (body.error || body.errorNullable || body.failureMessage)) || '').trim();
+    } catch (err) {}
+    pushed = answer.ok && !refusal;
+    if (!answer.ok || refusal) {
+      return json({
+        configured: true,
+        started: false,
+        error: 'Kaggle refused the run: ' + (refusal || said),
+        said,
+      }, refusal ? 429 : 502);
     }
   } catch (err) {
     return json({ configured: true, started: false, error: 'Could not reach Kaggle: ' + (err && err.message) }, 502);

@@ -538,6 +538,29 @@ async function kaggleFailureLine(auth, run) {
     return '';
   }
 }
+// Kaggle's own weekly GPU hours, so a refusal can be read next to what is actually
+// reserved: "/api/v1/kernels/quota" answers timeUsed and timeReserved, and a reserved
+// time of zero means no session is holding a card - which is how a refused press that
+// claims two sessions is told apart from a machine that is really running.
+async function kaggleQuota(auth) {
+  try {
+    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/quota',
+      { headers: { authorization: auth.header, accept: 'application/json' } });
+    if (!answer.ok) return null;
+    const body = await answer.json();
+    const gpu = body && body.gpuQuota;
+    if (!gpu) return null;
+    const hours = (value) => Math.round(Number((value && value.seconds) || 0) / 360) / 10;
+    return {
+      usedHours: hours(gpu.timeUsed),
+      reservedHours: hours(gpu.timeReserved),
+      allowedHours: hours(gpu.totalTimeAllowed),
+      refreshAt: body.quotaRefreshTime || null,
+    };
+  } catch (err) {
+    return null;
+  }
+}
 async function startGpu(request, env, url) {
   const auth = kaggleAuth(env);
   // These two timestamps used to live in this Worker's STATS KV, whose daily write
@@ -602,6 +625,8 @@ async function startGpu(request, env, url) {
       status: seen.run ? Object.assign({}, seen.run, { failure: seen.failure || seen.run.failure }) : null,
       configured: Boolean(auth),
       refused: Boolean(seen.refused),
+      // The weekly hours Kaggle reports, next to the sessions it counts.
+      quota: auth ? await kaggleQuota(auth) : null,
     };
     if (seen.refused) body.error = seen.refused;
     return body;
@@ -621,6 +646,24 @@ async function startGpu(request, env, url) {
     }, 501);
   }
 
+  // A queued run is a session Kaggle already counts, and every press queues one more:
+  // three presses put two sessions in that count, and the next answer was "Maximum batch
+  // GPU session count of 2 reached" for a GPU that was not running at all. A queued run is
+  // reported instead of stacking another request behind it.
+  const alreadyQueued = await readRun();
+  if (alreadyQueued.run && alreadyQueued.run.state === 'queued') {
+    return json({
+      configured: true,
+      started: false,
+      queued: true,
+      status: alreadyQueued.run,
+      quota: await kaggleQuota(auth),
+      error: 'Kaggle already has this kernel queued (since '
+        + String(alreadyQueued.run.lastRunTime ||'').slice(11, 16) + 'Z). It starts the'
+        + ' version that was queued when a card frees; pressing again only adds another queued'
+        + ' session to the same limit of two instead of starting one.',
+    });
+  }
   // One shape name, used twice: the API field and the notebook's own metadata, so a
   // run cannot ask for a T4 and then boot the notebook without it.
   const shape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();

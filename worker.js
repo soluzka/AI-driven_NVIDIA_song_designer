@@ -407,7 +407,7 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     "script = os.path.join(CODE or '', 'public', 'song_gpu_offline.py')",
     "os.environ.setdefault('SONG_CODE', CODE or '')",
     "os.environ['SONG_JOIN_KEY'] = SONG_JOIN_KEY_HERE",
-    'os.environ.setdefault(\'SONG_WARM_LIMIT_MIN\', "8""),',
+    "os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')",
     'try:',
     '    import torch as _torch2',
     '    if _torch2.cuda.is_available() and _torch2.cuda.get_device_capability(0)[0] < 8:',

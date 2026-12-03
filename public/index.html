@@ -1196,10 +1196,11 @@
                      itself is the button below: one press, not a second page to open. -->
                 <a class="fit-act install-act" href="https://www.kaggle.com/groups/soluzka/pending-invite/C3A131EF-DC2A-46EB-A486-9EAE37944E49" target="_blank" rel="noopener">Join the Kaggle group</a>
                 <button class="library-song-btn install-btn" id="startGpuBtnPanel" onclick="startPoolGpu()"
-                        title="Submits the song GPU notebook as a Kaggle run under the pool owner's account.
-                               Kaggle boots it and the card joins this pool by itself; there is no editor to
-                               open and no cell to press.">
-                    Start the Kaggle GPU
+                        title="Opens the Kaggle editor on the song GPU notebook, which is the only place its
+                               boot has actually run: set Session options to GPU T4 x2 and press Run All.
+                               The card joins this pool by itself. The batch push is the fallback and
+                               competes with the two sessions Kaggle's queue already holds.">
+                    Start in the Kaggle editor
                 </button>
                 <!-- Said next to the button, because it is the thing that decides what a
                      press gets: a Kaggle account has to exist, and Kaggle ends a session
@@ -1231,11 +1232,11 @@
                     • <strong>A Linux box or server with an NVIDIA card</strong>: the same notebook cell
                     runs there, or install <span class="mono">song_service/requirements.txt</span> and run
                     <span class="mono">app.py --role song</span>; a tunnel is what makes it reachable.<br>
-                    • <strong>Kaggle</strong>: <strong>Start the Kaggle GPU</strong> submits the notebook
-                    as a run under the pool owner's Kaggle account; Kaggle boots it, the service starts
-                    and the card joins this pool on its own — no editor, no cell. Whether a card is free
-                    when it arrives is Kaggle's scheduler, not this page: a run can sit in its queue
-                    first, and that card is the owner's, not one under your name.<br>
+                    • <strong>Kaggle</strong>: <strong>Start in the Kaggle editor</strong> opens the
+                    notebook in its editor, which is the only place this boot has ever run. Set the session
+                    to <strong>GPU T4 x2</strong> and press <strong>Run All</strong>: the service starts and
+                    the card joins this pool on its own. The batch push is the fallback — Kaggle answers it
+                    itself, and a run can sit in its queue first, so the editor is the route that runs.<br>
                     • <strong>Colab</strong>: any Google account can open the notebook and press Run all on
                     a free T4; without <strong>SONG_JOIN_KEY</strong> the card stays private and prints an
                     address, with it the card joins this pool.<br>
@@ -6346,6 +6347,12 @@
                     label(was, false, button);
                     showToast('success', 'Kaggle accepted the run',
                         said.note || 'The notebook boots on Kaggle and the card joins this pool when it does.');
+                } else if (answer.ok && said.route === 'editor') {
+                    // The editor is where this notebook has actually run, so the press opens
+                    // that route instead of claiming a batch run it cannot start.
+                    label(was, false, button);
+                    showToast('info', 'Start it in the Kaggle editor',
+                        said.note || 'Open the editor and press Run All with a GPU T4 x2 session.');
                 } else {
                     label(was, false, button);
                     const wait = said.retryInSeconds ? Math.ceil(said.retryInSeconds / 60) + ' minutes' : '';

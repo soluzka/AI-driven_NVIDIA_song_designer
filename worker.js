@@ -709,6 +709,26 @@ async function startGpu(request, env, url) {
   // running. With nothing held there is no run to wait on, and reusing it forever meant
   // the press could never start the boot - so the push below is what a press does then.
   const held = await readRun();
+  // The editor's interactive session is the only place this notebook's boot has ever
+  // executed: version 16 ran from the edit area, while every batch push sat in Kaggle's
+  // queue with an empty log. So a press answers with that route, and the batch push is
+  // what ?batch=1 (or ?force=1) asks for instead of the other way round.
+  const batch = url.searchParams.get('force') === '1' || url.searchParams.get('batch') === '1';
+  if (!batch) {
+    return json({
+      configured: true,
+      started: false,
+      route: 'editor',
+      editor: 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG + '/edit',
+      status: held.run,
+      quota: await kaggleQuota(auth),
+      stored: listed,
+      note: 'The boot has only ever run in the editor: open the editor, set Session options '
+        + 'to GPU T4 x2, and press Run All. That session is Kaggle\'s interactive allowance, '
+        + 'separate from the two batch sessions the queue is using. The batch push is the '
+        + 'fallback - press with ?batch=1 - and Kaggle answers that one itself.',
+    });
+  }
   const heldState = String((held.run && held.run.state) || '').trim();
   // ?force=1 pushes anyway: a queued run that never gets a card is exactly when
   // another version has to be tried, and the reuse below would otherwise refuse.

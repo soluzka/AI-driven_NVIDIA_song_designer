@@ -73,11 +73,6 @@
       "id": "51856e55314448caa85b0e3b0a77b7f5"
     }
   ],
-  // No cron. A scheduled press was tried and made this worse: every press is a new
-  // version, and every new version restarts the queue clock Kaggle is already holding
-  // without a card, so the wait never measured how long Kaggle had been stuck. The
-  // scheduled handler in worker.js stays, unused, in case Kaggle ever allocates
-  // normally again; it does nothing without a trigger here.
   "observability": {
     "enabled": true
   }

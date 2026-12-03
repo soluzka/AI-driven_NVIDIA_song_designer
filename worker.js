@@ -78,29 +78,7 @@ const SONG_ROUTES = [
 const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
 const MAX_CLIP_BYTES = 8 * 1024 * 1024;
 
-// --- the press, on a clock ---------------------------------------------------
-// A version Kaggle holds in its queue without a card does not clear itself, and
-// pressing Start by hand means waiting out the cooldown first - which is the whole
-// of the wait. This presses through the same POST route on Cloudflare's schedule
-// instead. The cooldown and the boot window in that route decide whether a press
-// happens, so a run that is booting, or that served a card a moment ago, is left
-// alone and the answer says so.
-const SCHEDULED_START = 'https://browser.bpiersing.workers.dev/api/gpu/start';
-
 export default {
-  async scheduled(controller, env, ctx) {
-    let said = '';
-    let status = 0;
-    try {
-      const answer = await this.fetch(new Request(SCHEDULED_START, { method: 'POST' }), env, ctx);
-      status = answer.status;
-      said = JSON.stringify(await answer.json()).slice(0, 240);
-    } catch (err) {
-      said = String((err && err.message) || err);
-    }
-    console.log('[gpu] scheduled press', status, said);
-  },
-
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
@@ -165,20 +143,14 @@ export default {
 
     if (POOL_ROUTE.test(url.pathname)) {
       const pool = await readPool(env);
-      // Probed here rather than trusting the read: the list readPool returns keeps a
-      // card that missed one probe, and this is the answer the page counts.
-      const checked = await strictPool(pool);
       return json({
-        count: checked.live.length,
-        // How many addresses were in the register but did not answer: the difference
-        // between "the pool is empty" and "the pool has entries whose tunnels died".
-        dropped: checked.dropped || undefined,
+        count: pool.length,
         // Passed through from the pool Worker: a register that could not be read
         // is not an empty pool, and the page needs to be able to tell the two
         // apart instead of claiming no GPU has joined.
         degraded: Boolean(lastPoolNote),
         error: lastPoolNote || undefined,
-        machines: checked.live.map((entry) => ({ url: entry.url, seen: entry.seen })),
+        machines: pool.map((entry) => ({ url: entry.url, seen: entry.seen })),
       });
     }
 
@@ -367,6 +339,11 @@ export default {
 // project's own boot - clone the repo, run the song service, open a tunnel, join
 // the pool - so what appears in the pool is this machine's model, not a stranger's.
 const GPU_SLUG = 'song-gpu-pool';
+const GPU_COOLDOWN_MS = 30 * 60 * 1000;
+// How long a run may sit before it stops counting as a boot. Kaggle queues a
+// version and allocates a card when one frees; well past this with no join the
+// usual reason is the week's GPU hours, not a slow queue.
+const GPU_BOOT_WINDOW_MS = 90 * 60 * 1000;
 // Kaggle's words for "no card for you"; the weekly GPU hours are the common one.
 const GPU_QUOTA = /quota|exceed|out of gpu|gpu hours|hours? (?:are|is) (?:used|gone|spent)/i;
 
@@ -401,40 +378,9 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
   return [
     'import os, runpy, sys',
     '',
-    // The code dataset sits at /kaggle/input/<slug> on older kernels and at
-    // /kaggle/input/datasets/<owner>/<slug> on the ones Kaggle hands out now, so the
-    // boot script is looked up instead of assumed. A run that guessed the old path
-    // died in twenty seconds saying the dataset was not mounted.
-    'CODE = None',
-    'for _base in (',
-    "        '/kaggle/input/" + codeDataset.split('/')[1] + "',",
-    "        '/kaggle/input/datasets/" + codeDataset + "'):",
-    "    if os.path.isfile(os.path.join(_base, 'public', 'song_gpu_offline.py')):",
-    '        CODE = _base',
-    '        break',
-    'if CODE is None:',
-    "    for _root, _dirs, _files in os.walk('/kaggle/input'):",
-    "        if 'song_gpu_offline.py' in _files and os.path.basename(_root) == 'public':",
-    '            CODE = os.path.dirname(_root)',
-    '            break',
-    "script = os.path.join(CODE or '', 'public', 'song_gpu_offline.py')",
-    "os.environ.setdefault('SONG_CODE', CODE or '')",
+    "CODE = '/kaggle/input/" + codeDataset.split('/')[1] + "/repo'",
+    'script = os.path.join(CODE, \'public\', \'song_gpu_offline.py\')',
     'os.environ[\'SONG_JOIN_KEY\'] = ' + JSON.stringify(joinKey || ''),
-    // The warm the boot gives up at, in minutes. A T4 loads this 3.5B model from local
-    // disk slower than a desktop card - the copy itself now takes 32s - so the limit
-    // leaves room for that and still ends a run that is stuck rather than warming.
-    "os.environ.setdefault('SONG_WARM_LIMIT_MIN', " + JSON.stringify(process.env.SONG_WARM_LIMIT_MIN || '8') + '"),',
-    // ACE-Step's own dtype branch only knows bfloat16 and float32: everything else
-    // becomes float32, and a 3.5B transformer in float32 is 14 GB - the whole card on
-    // a T4, which is why it warmed for minutes and never loaded there. This is the
-    // one thing that overrides that branch.
-    'try:',
-    '    import torch as _torch2',
-    '    if _torch2.cuda.is_available() and _torch2.cuda.get_device_capability(0)[0] < 8:',
-    "        os.environ['ACE_PIPELINE_DTYPE'] = 'float16'",
-    "        print('pipeline dtype: float16 (this card has no bfloat16)', flush=True)",
-    'except Exception as _exc2:',
-    "    print('pipeline dtype: left at its default (' + str(_exc2) + ')', flush=True)",
     '# cpu_offload streams a 7 GB transformer through the CPU one layer at a time, which\n'
     + '# is what turned a warm on a 15 GB T4 into ten minutes of "warming". Only a card\n'
     + '# that cannot hold the model needs it, so it is switched off when the card can.\n'
@@ -446,19 +392,11 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     + 'except Exception as _exc:\n'
     + "    print('cpu_offload: left at its default (' + str(_exc) + ')', flush=True)\n"
     + "print('offline boot:', script, flush=True)",
-    // Streaming the layers from RAM is the only configuration that has warmed fast on
-    // this model (51s on an 8 GB desktop card); holding the whole stack on a 14.6 GB T4
-    // spent seven minutes and never finished, twice.
-    "os.environ['ACE_CPU_OFFLOAD'] = '1'\n",
-    "print('cpu_offload: on (layers stream from RAM)', flush=True)\n",
     'if not os.path.isfile(script):',
-    "    print('the code dataset is not mounted under /kaggle/input', flush=True)",
+    "    print('the code dataset is not mounted at', CODE, flush=True)",
     "    print('attach " + codeDataset + " and " + weightsDataset + " to this kernel', flush=True)",
     '    sys.exit(2)',
     'sys.path.insert(0, CODE)',
-    "os.environ.setdefault('SONG_WARM_LYRICS', '0')\n",
-    "os.environ['ACE_CPU_OFFLOAD'] = '1'\n",
-    "print('cpu_offload: on (layers stream from RAM)', flush=True)\n",
     "runpy.run_path(script, run_name='__main__')",
     '',
   ].join('\n');
@@ -537,32 +475,6 @@ async function kaggleStatus(env, auth) {
   return run;
 }
 
-// The weekly accelerator hours, from the account the kernel runs on. A run held in
-// Kaggle's queue looks identical whether the hours are spent or Kaggle has no card
-// free, and the two want opposite answers from a visitor: one means wait for the
-// weekly reset, the other means wait for capacity or run the notebook elsewhere. The
-// ceilings are read from Kaggle rather than assumed from the length of the wait.
-async function kaggleQuota(auth) {
-  try {
-    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/quota',
-      { headers: { authorization: auth.header } });
-    if (!answer.ok) return null;
-    const body = await answer.json();
-    const gpu = body.gpuQuota || {};
-    const seconds = (value) => Number(value && value.seconds) || 0;
-    const total = seconds(gpu.totalTimeAllowed);
-    if (!total) return null;
-    const hours = (value) => Math.round(value / 360) / 10;
-    return {
-      hoursLeft: hours(Math.max(0, total - seconds(gpu.timeUsed))),
-      hoursTotal: hours(total),
-      resetsAt: String(body.quotaRefreshTime || ''),
-    };
-  } catch (err) {
-    return null;
-  }
-}
-
 // The reason a run ended, in Kaggle's words. The status answer names the state but
 // not always the cause, and the cause is what a visitor needs, so the kernel's own
 // log is read when the failure text is empty.
@@ -588,6 +500,43 @@ function runBegan(run) {
   return Date.parse((run && run.lastRunTime) || '') || 0;
 }
 
+// A run Kaggle is still holding: queued, or running. An empty state means the
+// status call could not be read, and then the clocks are all there is to go on.
+function runAlive(run) {
+  const state = String((run && run.state) || '');
+  return !state || state === 'queued' || state === 'running';
+}
+
+// What to say about a run that never got a card, or '' when one may still come.
+// `lastStart` is this deployment's last accepted push, and it is the clock that
+// matters: Kaggle leaves lastRunTime at the last run that actually started, so a
+// press that is still queued carries a stale one - the run it names may be days
+// old, and judging the press by it hid exactly the case this is here for.
+function refusedRun(run, failure, lastStart, joined) {
+  if (!run) return '';
+  const began = runBegan(run);
+  const clock = lastStart || began;
+  if (!clock) return '';
+  // A run that reached the pool got its card. That record is written at the press,
+  // so it only counts when it is at least as new as the clock.
+  if (joined && joined + 60000 >= clock) return '';
+  // A run that began well after the press is someone else's (started on Kaggle
+  // itself) and says nothing about this press either way.
+  if (lastStart && began && began > lastStart + 5 * 60 * 1000) return '';
+  const said = failure || run.failure || '';
+  const state = run.state || '';
+  if (/complete|success|finish/.test(state)) return '';
+  if (/error|fail|cancel/.test(state)) {
+    return said || 'the run ended before a GPU was allocated';
+  }
+  // Accepted, then queued with no card: Kaggle's shape for a week whose hours are
+  // gone. A queued version holds nothing, so replacing it costs no card.
+  if (state === 'queued' && Date.now() - clock > GPU_BOOT_WINDOW_MS) {
+    return said || 'the run stayed queued with no GPU for over '
+      + Math.round(GPU_BOOT_WINDOW_MS / 60000) + ' minutes';
+  }
+  return '';
+}
 
 async function startGpu(request, env, url) {
   const auth = kaggleAuth(env);
@@ -631,34 +580,30 @@ async function startGpu(request, env, url) {
       return null;
     }
   };
-  // What Kaggle says, and how long the first press has been waiting. No timer here
-  // decides anything: Kaggle's state is the answer, and a guess at its timing was
-  // what answered "still booting" on a run with no container, held Start shut for a
-  // queued version, and replaced a run that might have started.
-  const state = async () => {
+  // The last run as Kaggle sees it, plus this deployment's own record of the press.
+  // A press whose run never got a card is refunded here: the stored start is
+  // cleared, so neither the thirty-minute cooldown nor the ninety-minute boot
+  // window is spent waiting on a GPU that is not coming.
+  const readRun = async () => {
+    const lastStart = Number(await recall('gpu:started_at') || 0);
+    const joined = Number(await recall('gpu:joined_at') || 0);
     const run = auth ? await kaggleStatus(env, auth) : null;
     const failure = auth && run ? await kaggleFailureLine(auth, run) : '';
-    const quota = auth ? await kaggleQuota(auth) : null;
-    const runState = String((run && run.state) || '').toLowerCase();
-    let pressed = Number(await recall('gpu:pressed_at') || 0);
-    // A run that has left the queue is finished with the press that asked for it, so
-    // the next press starts a new clock. Kaggle's own lastRunTime cannot be used for
-    // this: every push moves it, so the wait always read as freshly queued.
-    if (pressed && /running|complete|success|error|fail|cancel/.test(runState)) {
-      await remember('gpu:pressed_at', '0');
-      pressed = 0;
-    }
+    const refused = refusedRun(run, failure, lastStart, joined);
+    if (refused && lastStart) await remember('gpu:started_at', '0');
+    return { lastStart: refused ? 0 : lastStart, joined, run, failure, refused };
+  };
+  const state = async () => {
+    const seen = await readRun();
     const body = {
+      lastStart: seen.lastStart,
+      // The resolved reason, so a caller reads one field whether Kaggle put it in
+      // the status answer or only in the run's log.
+      status: seen.run ? Object.assign({}, seen.run, { failure: seen.failure || seen.run.failure }) : null,
       configured: Boolean(auth),
-      status: run,
-      failure: failure || (run && run.failure) || '',
+      refused: Boolean(seen.refused),
     };
-    if (quota) body.quota = quota;
-    // Only a waiting run has a wait, and only this site's own press starts the clock.
-    // Kaggle's lastRunTime is deliberately not used as a fallback: it moves with every
-    // push, so it reported a wait of over two hours on a run that had already finished.
-    const waiting = !runState || runState === 'queued';
-    if (waiting && pressed) body.pressedMinutes = Math.floor((Date.now() - pressed) / 60000);
+    if (seen.refused) body.error = seen.refused;
     return body;
   };
 
@@ -674,32 +619,68 @@ async function startGpu(request, env, url) {
     }, 501);
   }
 
-  // The one guard that earns its keep: while a run of this kernel is running, Kaggle
-  // attaches a push to that live session instead of starting a new one, which is how one
-  // press produced two cards and cancelled a boot. Kaggle's own state is what says so -
-  // the pool list cannot: this machine's card is in the same list and is always there.
-  // Every other guess at Kaggle's timing was removed - a cooldown, a boot window, a
-  // stall timer and a delete-and-replace could not give a run a card, and each could
-  // only hold Start shut or churn versions that never ran.
-  const current = await kaggleStatus(env, auth);
-  const currentState = String((current && current.state) || '').toLowerCase();
-  if (currentState === 'running') {
+  // Read once and used by the cooldown and the boot window below: a press whose
+  // run never got a card is refunded, so neither clock is spent on it.
+  const seen = await readRun();
+  const last = seen.lastStart;
+  const waited = Date.now() - last;
+  if (last && waited < GPU_COOLDOWN_MS) {
     return json({
       configured: true,
       started: false,
-      status: current,
-      error: 'A run of this kernel is already running, so a push would replace that session '
-        + 'rather than start another one. Nothing was pushed.',
-    }, 409);
+      retryInSeconds: Math.ceil((GPU_COOLDOWN_MS - waited) / 1000),
+      // This clock marks a *request* Kaggle accepted, not a machine that is running:
+      // Kaggle queues a pushed version and starts it when it frees a T4, which can be
+      // minutes later or not at all. Saying "a GPU was started" made a queued run look
+      // like a running one.
+      error: 'A GPU run was requested ' + Math.round(waited / 60000) + ' minutes ago; Kaggle starts '
+        + 'a queued version when it frees a card. Kaggle gives a limited number of GPU hours '
+        + 'a week, so this waits ' + Math.round(GPU_COOLDOWN_MS / 60000)
+        + ' minutes between requests.',
+    }, 429);
   }
-  // The stored clock belongs to a run Kaggle finished with: a run that has run, ended
-  // or failed is not waiting, so the next press starts a new clock at this instant.
-  if (/complete|success|error|fail|cancel/.test(currentState)) {
-    await remember('gpu:pressed_at', '0');
+
+  // A push does not add a run beside the old one: Kaggle attaches the new version to the
+  // session the kernel already has, so pressing Start Kaggle during a boot is what
+  // cancels that boot. A boot is a run Kaggle is still holding - queued or running -
+  // and the pool is asked first, because a machine that is serving is not.
+  const living = await readPool(env);
+  // The guard can only speak if its join time can be stored. With KV refusing writes
+  // (its daily allowance gone) every run looks like a boot that never joined, and a
+  // press was refused for the whole ninety minutes on nothing: a run that died at
+  // minute two was treated as a boot in progress. So the window is enforced only when
+  // a write actually lands; otherwise the push is allowed and the answer says the
+  // guard was off.
+  let guard = 'enforced';
+  if (living.length) {
+    // A machine is serving: this run got as far as the pool, which is the difference
+    // between a boot still running and a run that ended. Recorded so that a press after
+    // it dies is allowed instead of waiting out the whole window.
+    if (!(await remember('gpu:joined_at', String(Date.now())))) guard = 'off (KV refused a write)';
+  } else {
+    const since = Math.max(last, runBegan(seen.run));
+    const storable = await remember('gpu:guard_at', String(Date.now()));
+    if (!storable) guard = 'off (KV refused a write)';
+    // Only a run Kaggle still holds can be booting: a failed, finished, or
+    // never-allocated one is replaced by a new push at no cost, and waiting out the
+    // window on it is what locked Start Kaggle for ninety minutes on nothing.
+    const alive = runAlive(seen.run) && !seen.refused;
+    // Joined and gone: the run ended, so the start is allowed even inside the window.
+    if (storable && since && alive && Date.now() - since < GPU_BOOT_WINDOW_MS && !(seen.joined >= since)) {
+      const booted = Math.round((Date.now() - since) / 60000);
+      return json({
+        configured: true,
+        started: false,
+        booting: true,
+        retryInSeconds: Math.ceil((GPU_BOOT_WINDOW_MS - (Date.now() - since)) / 1000),
+        guard,
+        error: 'The GPU run started ' + booted + ' minutes ago and has not joined the pool yet, so it '
+          + 'is still booting. Pushing a new version would replace that session and cancel it, so '
+          + 'this refuses until ' + Math.round(GPU_BOOT_WINDOW_MS / 60000) + ' minutes have passed since '
+          + 'the run began - start one then if it never joined.',
+      }, 429);
+    }
   }
-  // The first press, not this one: a press that replaces a version Kaggle never
-  // started keeps the original clock, so the page can say how long it has waited.
-  const firstPress = Number(await recall('gpu:pressed_at') || 0) || Date.now();
 
   const body = {
     slug: auth.handle + '/' + GPU_SLUG,
@@ -715,10 +696,7 @@ async function startGpu(request, env, url) {
     kernelType: 'script',
     isPrivate: true,
     enableGpu: true,
-    // NvidiaL4, not NvidiaTeslaT4: Kaggle's T4 id means "GPU T4 x2", two cards per
-    // session, and that pair is what sits in its queue for hours. L4 is one card with
-    // 24 GB (better than a T4 for this model) and is a separate allocation.
-    machineShape: String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaL4').trim(),
+    machineShape: 'NvidiaTeslaT4',
     enableInternet: true,
     // The datasets are what make an offline run possible at all.
     datasetDataSources: [
@@ -753,22 +731,13 @@ async function startGpu(request, env, url) {
     return json({ configured: true, started: false, error: 'Could not reach Kaggle: ' + (err && err.message) }, 502);
   }
 
-  await remember('gpu:pressed_at', String(firstPress));
-  // Read back, because a store that refused the write is the difference between a
-  // wait kept from the first press and one silently taken from Kaggle's lastRunTime,
-  // which moves with every push. Reported rather than assumed.
-  const keptPress = Number(await recall('gpu:pressed_at') || 0);
-  // Kaggle's answer, read once more after the push, so the page reports what Kaggle
-  // says about this version rather than what this Worker assumed.
-  const run = await kaggleStatus(env, auth);
+  await remember('gpu:started_at', String(Date.now()));
   return json({
     configured: true,
-    started: true,
-    status: run,
-    pressedMinutes: Math.floor((Date.now() - firstPress) / 60000),
-    pressClockKept: keptPress === firstPress,
-    note: 'The version was pushed. Kaggle starts it when it allocates a card, and this page reports '
-      + 'the state Kaggle gives - queued, running or failed - rather than a timer of its own.',
+    started: Boolean(pushed),
+    guard,
+    note: 'The GPU boots, runs the song service, opens a tunnel and joins the pool. It shows up here '
+      + 'when it reports the model loaded, which takes a few minutes on a fresh machine.',
     said,
   });
 }
@@ -989,43 +958,6 @@ async function livePool(list) {
   }).map((item) => item.entry);
   poolProbeCache = { at: Date.now(), key, live };
   return live;
-}
-
-// --- what the page counts ----------------------------------------------------
-// livePool forgives one missed probe for a card that answered within two minutes,
-// which is right when choosing where a song goes: a tunnel hiccup must not send the
-// render to another machine. It is wrong for the number the page prints. A session
-// that ended kept its address in the list until the pool register expired it, so the
-// header read "3 GPUs" with one of them already gone, and opening the pool showed a
-// machine whose tunnel had died. /api/song/pool asks each card now and drops whatever
-// does not answer, with no grace and no second chance.
-const POOL_STRICT_MS = 2500;
-// Five seconds, not fifteen: a page that asks twice in one breath should not probe
-// twice, but a card that died has to be out of the count by the next poll.
-const POOL_STRICT_CACHE_MS = 5000;
-let poolStrictCache = { at: 0, key: '', live: [], dropped: 0 };
-
-async function strictPool(list) {
-  if (!Array.isArray(list) || !list.length) return { live: [], dropped: 0 };
-  const key = list.map((entry) => entry.url).join(' ');
-  if (poolStrictCache.key === key && Date.now() - poolStrictCache.at < POOL_STRICT_CACHE_MS) {
-    return poolStrictCache;
-  }
-  // All the probes at once: the page gives this route eight seconds, and one dead
-  // tunnel after another would spend that budget before reaching a live card.
-  const verdicts = await Promise.all(list.map(async (entry) => ({
-    entry,
-    verdict: await poolVerdict(entry.url, POOL_STRICT_MS),
-  })));
-  const live = [];
-  for (const item of verdicts) {
-    if (item.verdict === 'alive') {
-      poolLastOk.set(item.entry.url, Date.now());
-      live.push(item.entry);
-    }
-  }
-  poolStrictCache = { at: Date.now(), key, live, dropped: list.length - live.length };
-  return poolStrictCache;
 }
 
 async function writePool(env, pool) {

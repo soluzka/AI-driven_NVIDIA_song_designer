@@ -19,7 +19,6 @@ The kernel text the site pushes is a dozen lines that find this file and run it,
 the pushed code never changes when this one does.
 """
 
-import concurrent.futures
 import json
 import os
 import re
@@ -29,7 +28,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
 import urllib.request
 
 WORK = '/kaggle/working' if os.path.isdir('/kaggle/working') else '.'
@@ -151,42 +149,38 @@ def health_summary(state):
 
 
 def mount(name, root='/kaggle/input'):
-    """The first mounted path with this name, or ''. The root is a parameter so the
-    search can be exercised against a folder that is not a Kaggle mount.
-
-    The layout is not fixed: datasets sit at /kaggle/input/<slug> on older kernels and
-    at /kaggle/input/datasets/<owner>/<slug> on the ones Kaggle hands out now. A run
-    that assumed the first one died twenty seconds in saying nothing was mounted, so
-    the search walks down four levels instead of guessing. A kernel source is deeper
-    still - the weights are saved as models/<name> - which is why it is not shallow.
-    """
-    target = name.lower()
-    queue = [(root, 0)]
-    while queue:
-        folder, level = queue.pop(0)
-        try:
-            entries = sorted(os.listdir(folder))
-        except OSError:
-            continue
-        for entry in entries:
-            path = os.path.join(folder, entry)
-            if not os.path.isdir(path):
-                continue
-            if entry.lower() == target:
-                return path
-            if level < 3:
-                queue.append((path, level + 1))
+    """The first mounted path that ends with this name, or ''. The root is a parameter
+    so the search can be exercised against a folder that is not a Kaggle mount."""
+    try:
+        for entry in sorted(os.listdir(root)):
+            for inner in (entry, os.path.join(entry, entry.replace('-', '_'))):
+                candidate = os.path.join(root, inner)
+                if os.path.isdir(candidate):
+                    for item in sorted(os.listdir(candidate)):
+                        if item.lower() == name.lower():
+                            return os.path.join(candidate, item)
+                    # A kernel source mounts a whole Output one folder deeper than a
+                    # dataset does: the weights are saved as models/ACE-Step-v1-3.5B,
+                    # so they arrive at /kaggle/input/<kernel-slug>/models/<name>.
+                    try:
+                        subs = sorted(os.listdir(candidate))
+                    except OSError:
+                        subs = []
+                    for sub in subs:
+                        deeper = os.path.join(candidate, sub)
+                        if not os.path.isdir(deeper):
+                            continue
+                        try:
+                            inner_files = sorted(os.listdir(deeper))
+                        except OSError:
+                            continue
+                        for item in inner_files:
+                            if item.lower() == name.lower():
+                                return os.path.join(deeper, item)
+    except OSError:
+        pass
     direct = os.path.join(root, name)
     return direct if os.path.exists(direct) else ''
-
-
-def dataset_root(slug, root='/kaggle/input'):
-    """The folder this dataset is mounted at, on either layout, or ''."""
-    for candidate in (os.path.join(root, slug),
-                      os.path.join(root, 'datasets', *slug.split('/'))):
-        if os.path.isdir(candidate):
-            return candidate
-    return ''
 
 
 def free_gb(path):
@@ -250,8 +244,8 @@ CODE = os.environ.get('SONG_CODE') or mount('repo')
 if not CODE or not os.path.isdir(CODE):
     # The dataset may be mounted as zips instead of directories, which is what the
     # first real run hit: the mount existed, repo/ inside it did not.
-    code_mount = dataset_root('song-gpu-code')
-    if code_mount:
+    code_mount = os.path.join('/kaggle/input', 'song-gpu-code')
+    if os.path.isdir(code_mount):
         packed = unzip_all(code_mount, os.path.join(WORK, 'pack'))
         candidate = os.path.join(packed, 'repo')
         if os.path.isdir(candidate):
@@ -322,7 +316,7 @@ say('ACE_REPO for the services:', ace)
 say('PYTHONPATH for the services:', os.environ['PYTHONPATH'])
 
 # --- the weights ------------------------------------------------------------
-weights_mount = dataset_root('song-gpu-weights')
+weights_mount = os.path.join('/kaggle/input', 'song-gpu-weights')
 weights = mount('ACE-Step-v1-3.5B')
 if not weights and os.path.isdir(weights_mount):
     # Zipped weights are extracted here too; only the ACE-Step tree is unpacked,
@@ -362,65 +356,6 @@ if not weights and NETWORK:
 if not weights:
     raise SystemExit('no ACE-Step weights: attach the weights dataset to this kernel, '
                      'or run it in one that has the internet')
-# --- one sequential read of the weights -------------------------------------
-# The pipeline mmaps the checkpoint where it sits, and /kaggle/input is a network
-# mount: thousands of small random reads through it are what made a warm run past ten
-# minutes on a T4 while the same model loads in under a minute from a local disk. One
-# pass over the files leaves the load reading at local speed. The copy goes to the
-# scratch disk, which is not saved: the same pass into /kaggle/working would put 7 GB
-# into every session's Output.
-if weights.startswith('/kaggle/input/'):
-    needed = sum(os.path.getsize(os.path.join(root, name))
-                 for root, _, names in os.walk(weights) for name in names) / 1024 ** 3
-    target_root = scratch_dir(needed + 2)
-    local_weights = os.path.join(target_root, 'weights',
-                                 os.path.basename(weights.rstrip('/')))
-    if target_root == WORK:
-        # Only the Output disk had room. A 7 GB copy there is uploaded as the run's
-        # result and counts against its 20 GB cap, so the mounted tree is read where
-        # it is instead - slower, but the Output stays the size of the code.
-        say('weights: no scratch disk has %.1f GB free; reading them from the mount'
-            % (needed + 2))
-    else:
-        say('weights: copying %.1f GB to %s so the model loads from local disk '
-            '(scratch, not saved as Output)' % (needed, local_weights))
-        began = time.time()
-        pairs = []
-        for root, _, names in os.walk(weights):
-            for name in sorted(names):
-                source = os.path.join(root, name)
-                pairs.append((source, os.path.join(
-                    local_weights, os.path.relpath(source, weights))))
-        moved = 0
-        reported = 0
-
-        def copy_one(pair):
-            source, target = pair
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            if (os.path.isfile(target)
-                    and os.path.getsize(target) == os.path.getsize(source)):
-                return 0
-            with open(source, 'rb') as reader, open(target, 'wb') as writer:
-                while True:
-                    chunk = reader.read(16 * 1024 * 1024)
-                    if not chunk:
-                        break
-                    writer.write(chunk)
-            return os.path.getsize(source)
-
-        # Four streams, not one: the mount is a network filesystem, and a single
-        # sequential reader leaves most of its throughput unused. The files are
-        # independent, so the copy takes a fraction of the minutes a file-at-a-time
-        # pass cost before the model could even start loading.
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
-            for size in workers.map(copy_one, pairs):
-                moved += size
-                if moved - reported >= 1024 ** 3:
-                    reported = moved
-                    say('  copied %.1f of %.1f GB (%.0fs)'
-                        % (moved / 1024 ** 3, needed, time.time() - began))
-        say('weights: local copy finished in %.0fs' % (time.time() - began))
-        weights = local_weights
 # --- keep the weights where Kaggle can save them ----------------------------
 # /kaggle/working is the only directory a run writes back as its Output, and an
 # Output dataset is the one way the weights survive a session without uploading them
@@ -462,20 +397,56 @@ os.environ.update(SONG_PORT=str(PORT), SONG_HOST='0.0.0.0', SONG_WARM='1')
 log = open(os.path.join(WORK, 'song.log'), 'w')
 proc = subprocess.Popen([sys.executable, 'app.py', '--role', 'song'], cwd=SERVICE,
                         stdout=log, stderr=subprocess.STDOUT)
-# The tunnel and the pool come before the warm now: a card that only joined after the
-# model loaded was invisible in the site for the first ten minutes, which looks exactly
-# like a card that never started. /health answers while the model is still warming, so
-# this only waits for the service to bind; the warm is watched after the pool has the
-# address and can watch it too.
-for _ in range(60):
+health = ''
+state = {}
+for attempt in range(36):
+    answered = False
     try:
         with urllib.request.urlopen('http://127.0.0.1:%d/health' % PORT, timeout=5) as answer:
-            answer.read()
-        break
+            health = answer.read().decode()
+        answered = True
     except Exception:
-        time.sleep(5)
+        pass
+    try:
+        state = json.loads(health) if health.strip().startswith('{') else {}
+    except ValueError:
+        state = {}
+    # /health answers while the model is still warming, so the first reply proves the
+    # service is up and nothing more: stay in the loop until "loaded" is true, or the
+    # service stops claiming it is warming, or the three minutes are gone.
+    if answered and (state.get('loaded') or not state.get('warming')):
+        break
+    if attempt and attempt % 6 == 0:
+        say('  waiting for', 'the model to load' if answered else '/health', '...',
+            str(attempt * 5) + 's')
+        if answered:
+            say('   ', health_summary(state))
+    time.sleep(5)
+if not health:
+    say('the service did not answer within 3 minutes. End of song.log:')
+    try:
+        say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
+    except OSError:
+        pass
+    raise SystemExit(2)
+say('service:', health_summary(state))
+if not state.get('loaded'):
+    if state.get('warm_failed'):
+        say('the model failed to load, so a song would not render. End of song.log:')
+        try:
+            say(open(os.path.join(WORK, 'song.log')).read()[-2000:])
+        except OSError:
+            pass
+        # A machine that cannot load is not a pool machine. Staying alive holds the
+        # card for twelve hours and spends the week's quota on nothing, so the run
+        # ends here - which is also what saves this version's output.
+        proc.terminate()
+        say('stopping this run: the GPU would be held by a machine that cannot render')
+        raise SystemExit(4)
+    else:
+        say('the model is not loaded yet; the first song request will load it (song.log has the warm)')
 else:
-    say('the service did not answer within five minutes; trying the tunnel anyway')
+    say('model loaded on', state.get('gpu') or state.get('device'), '- songs can render now')
 
 # --- the voice service ------------------------------------------------------
 voice_log = open(os.path.join(WORK, 'voice.log'), 'w')
@@ -578,95 +549,27 @@ except OSError:
     os.chmod(local_binary, 0o755)
     binary = local_binary
 tunnel_log = os.path.join(WORK, 'tunnel.log')
+open(tunnel_log, 'w').close()
+with open(tunnel_log, 'w') as handle:
+    subprocess.Popen([binary, 'tunnel', '--no-autoupdate', '--url',
+                      'http://127.0.0.1:%d' % PORT],
+                     stdout=handle, stderr=subprocess.STDOUT)
 
-
-def tunnel_tail(limit=2000):
-    """The end of cloudflared's log: the only account of why it stopped."""
-    try:
-        return open(tunnel_log).read()[-limit:]
-    except OSError as exc:
-        return 'no tunnel log at all: %s' % exc
-
-
-def start_tunnel(extra_args):
-    """Starts one cloudflared and waits for its quick-tunnel URL.
-
-    Returns (process, url); url is '' when the process never printed a usable
-    one, and its log is printed then - a run that only says "did not come up"
-    cannot tell a blocked transport from a binary that will not start.
-    """
-    open(tunnel_log, 'w').close()
-    with open(tunnel_log, 'a') as handle:
-        started = subprocess.Popen(
-            [binary, 'tunnel', '--no-autoupdate'] + list(extra_args) +
-            ['--url', 'http://127.0.0.1:%d' % PORT],
-            stdout=handle, stderr=subprocess.STDOUT)
-    url = ''
-    for _ in range(40):
-        time.sleep(3)
-        try:
-            found = re.findall(r'https://[a-z0-9-]+[.]trycloudflare[.]com',
-                               open(tunnel_log).read())
-        except OSError:
-            found = []
-        if found:
-            url = found[-1]
-            try:
-                # A named tunnel is the hard part; the service behind it may still be
-                # warming. Asking without a User-Agent got the request refused by the
-                # edge, and that refusal was read here as "no tunnel", which threw away
-                # a working address and started another cloudflared instead.
-                probe = urllib.request.Request(url + '/health',
-                                               headers={'user-agent': 'song-gpu-boot/1'})
-                with urllib.request.urlopen(probe, timeout=8) as answer:
-                    if answer.status == 200:
-                        break
-            except urllib.error.HTTPError as exc:
-                # An HTTP answer at all proves the tunnel is routing: keep the address
-                # and let the join retry until the service answers.
-                say('the tunnel answered /health with', exc.code, '- keeping', url)
-                break
-            except Exception:
-                url = ''
-        # A process that has already ended will never print the address: waiting
-        # the remaining two minutes only delays the same answer.
-        if started.poll() is not None:
-            break
-    if url:
-        return started, url
-    say('  cloudflared ended with', started.poll(), 'and its last lines were:')
-    say(tunnel_tail())
-    if started.poll() is None:
-        started.kill()
-    return started, ''
-
-
-# The quick tunnel's default transport is QUIC on UDP 7844. A container that
-# only lets HTTPS out never gets that through, and cloudflared then retries
-# quietly until this loop gives up, so HTTP/2 over 443 is tried as the fallback.
-try:
-    version = subprocess.run([binary, '--version'], capture_output=True, text=True,
-                             timeout=30)
-    say('cloudflared:', ((version.stdout or '') + (version.stderr or '')).strip())
-except Exception as exc:
-    say('cloudflared would not even print its version:', exc)
-try:
-    with urllib.request.urlopen('https://api.trycloudflare.com', timeout=10) as answer:
-        say('api.trycloudflare.com answered with', answer.status)
-except urllib.error.HTTPError as exc:
-    # An HTTP error still proves DNS and TLS work: the endpoint answers a GET with 405.
-    # Printing that as "not reachable" made every healthy boot look broken.
-    say('api.trycloudflare.com answered with', exc.code)
-except Exception as exc:
-    say('api.trycloudflare.com is not reachable from this kernel:', exc)
-
-tunnel = None
 url = ''
-for extra_args in [(), ('--protocol', 'http2')]:
-    say('starting the tunnel over HTTP/2 ...' if extra_args else 'starting the tunnel ...')
-    tunnel, url = start_tunnel(extra_args)
-    if url:
-        break
+for _ in range(40):
+    time.sleep(3)
+    try:
+        found = re.findall(r'https://[a-z0-9-]+[.]trycloudflare[.]com', open(tunnel_log).read())
+    except OSError:
+        found = []
+    if found:
+        url = found[-1]
+        try:
+            with urllib.request.urlopen(url + '/health', timeout=8) as answer:
+                if answer.status == 200:
+                    break
+        except Exception:
+            url = ''
 if not url:
     say('the tunnel did not come up; the service is still running on', PORT)
     raise SystemExit(3)
@@ -694,86 +597,6 @@ else:
         break
     if not reached:
         say('the card never answered through the tunnel, so the pool was not told about it')
-
-# --- the warm ---------------------------------------------------------------
-# The wait ends when the model is loaded, when the service says the warm failed, or
-# after WARM_LIMIT_MIN, which SONG_WARM_LIMIT_MIN can move. A warm that has not
-# finished in three minutes is stuck, not slow: the same checkpoint loads in under a
-# minute on a local card, and the limits this replaces (twenty-four minutes, then ten)
-# let a stuck one hold the card - and the week's hours - for most of the session
-# while the site said "warming". When this runs out the service is stopped and the
-# run ends, so the GPU goes back instead of warming at nothing.
-WARM_LIMIT_MIN = int(float(os.environ.get('SONG_WARM_LIMIT_MIN') or 3))
-health = ''
-state = {}
-for attempt in range(WARM_LIMIT_MIN * 12):
-    answered = False
-    try:
-        with urllib.request.urlopen('http://127.0.0.1:%d/health' % PORT, timeout=5) as answer:
-            health = answer.read().decode()
-        answered = True
-    except Exception:
-        pass
-    try:
-        state = json.loads(health) if health.strip().startswith('{') else {}
-    except ValueError:
-        state = {}
-    # /health answers while the model is still warming, so the first reply proves the
-    # service is up and nothing more: stay in the loop until "loaded" is true, or the
-    # service stops claiming it is warming, or the wait above runs out.
-    if answered and (state.get('loaded') or not state.get('warming')):
-        break
-    if attempt and attempt % 6 == 0:
-        say('  waiting for', 'the model to load' if answered else '/health', '...',
-            str(attempt * 5) + 's')
-        if answered:
-            say('   ', health_summary(state))
-            # Once a minute, what the service itself last said: a warm that runs long
-            # with no line of its own is the case this boot could not see before.
-            if attempt % 60 == 0:
-                try:
-                    tail = open(os.path.join(WORK, 'song.log')).read()[-800:]
-                    lines = [line for line in tail.splitlines() if line.strip()]
-                    if lines:
-                        say('    song.log:', lines[-1][:300])
-                except OSError:
-                    pass
-    time.sleep(5)
-if not health:
-    say('the service did not answer. End of song.log:')
-    try:
-        say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
-    except OSError:
-        pass
-    raise SystemExit(2)
-say('service:', health_summary(state))
-if not state.get('loaded'):
-    if state.get('warm_failed'):
-        say('the model failed to load, so a song would not render. End of song.log:')
-        try:
-            say(open(os.path.join(WORK, 'song.log')).read()[-2000:])
-        except OSError:
-            pass
-        # A machine that cannot load is not a pool machine. Staying alive holds the
-        # card for twelve hours and spends the week's quota on nothing, so the run
-        # ends here - which is also what saves this version's output.
-        proc.terminate()
-        say('stopping this run: the GPU would be held by a machine that cannot render')
-        raise SystemExit(4)
-    elif state.get('warming'):
-        say('the model was still warming after %d minutes, which is a stuck warm and not a '
-            'slow one, so this run stops and the card goes back. End of song.log:'
-            % WARM_LIMIT_MIN)
-        try:
-            say(open(os.path.join(WORK, 'song.log')).read()[-2500:])
-        except OSError:
-            pass
-        proc.terminate()
-        raise SystemExit(4)
-    else:
-        say('the model is not loaded yet; the first song request will load it (song.log has the warm)')
-else:
-    say('model loaded on', state.get('gpu') or state.get('device'), '- songs can render now')
 
 say('ready: the service is on', PORT, 'behind', url)
 # The kernel has to stay alive for the tunnel and the service to keep serving.

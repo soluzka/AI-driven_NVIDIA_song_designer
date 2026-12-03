@@ -90,14 +90,6 @@ $args = @($Root, $repoCopy, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1',
 & robocopy @args | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed with $LASTEXITCODE" }
 
-# A file named nul (or con, prn, aux) can appear from a redirected command in a shell
-# that does not special-case the device. Kaggle's uploader then calls relpath on it and
-# dies with "path is on mount '\\\\.\\nul'", failing the whole upload after the copy.
-foreach ($reserved in 'nul', 'con', 'prn', 'aux') {
-    $stray = Join-Path $repoCopy $reserved
-    try { [System.IO.File]::Delete("\\?\$stray") } catch { }
-}
-
 # --- ACE-Step source --------------------------------------------------------
 $aceDir = Join-Path $codeDir 'ace-step'
 if (-not (Test-Path (Join-Path $aceDir 'acestep'))) {
@@ -222,12 +214,6 @@ Say 'next:'
 Say "  powershell -ExecutionPolicy Bypass -File tools\kaggle_pack.ps1 -Packages -Weights -Create"
 
 if ($Create) {
-    # Windows PowerShell turns a native program's stderr into a terminating error
-    # while $ErrorActionPreference is 'Stop'. The Kaggle CLI writes its progress to
-    # stderr, so the packer died right after the first uv call - nothing was
-    # uploaded, and `| tee` returned tee's 0 so the wrapper saw success. Every step
-    # here reads $LASTEXITCODE itself, so 'Continue' loses no failure.
-    $ErrorActionPreference = 'Continue'
     if (-not $Owner) { throw 'no Kaggle owner handle: run tools\set_kaggle.ps1 first' }
     $cred = Get-Content (Join-Path $Root 'build\kaggle.json') -Raw | ConvertFrom-Json
     $env:KAGGLE_USERNAME = $cred.username

@@ -267,13 +267,6 @@ def _load_pipeline():
 
         import_transformers()
         from acestep.pipeline_ace_step import ACEStepPipeline
-
-        # ACE-Step's own dtype branch only knows bfloat16 and float32: everything else
-        # becomes float32, and the 3.5B transformer in float32 is 14 GB - the whole
-        # card on a T4, which is why the warm sat there for minutes and never loaded.
-        # ACE_PIPELINE_DTYPE is the one setting that overrides that branch.
-        os.environ['ACE_PIPELINE_DTYPE'] = _effective_dtype()
-
         _pipeline = ACEStepPipeline(
             checkpoint_dir=CHECKPOINT,
             dtype=_effective_dtype(),
@@ -928,12 +921,8 @@ def _warm_lyrics():
 
 
 # No thread at all on a host without the model: a warm-up there can only fail, and
-# it would fail inside a thread where nothing is listening for it. SONG_WARM_LYRICS=0
-# leaves it to the first lyric request instead: the lyricist is a 1.5B model and it
-# competes for the same cores the 3.5B song model is being loaded on, which on a four
-# vCPU kernel is most of why a warm that takes 51s on a desktop crawled for minutes.
-if (_model_installed()
-        and os.environ.get('SONG_WARM_LYRICS', '1') not in ('0', '', 'false', 'False')):
+# it would fail inside a thread where nothing is listening for it.
+if _model_installed():
     threading.Thread(target=_warm_lyrics, daemon=True).start()
 
 

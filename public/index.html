@@ -738,6 +738,27 @@
         }
         .player-ad-title { font-size: 18px; font-weight: 600; }
         .player-ad-body { font-size: 13px; color: var(--text-dim); max-width: 420px; line-height: 1.5; }
+        .player-ad-unit { width: 100%; max-width: 420px; min-height: 90px; }
+        .ad-slot-body .adsbygoogle { min-height: 100px; }
+        /* A house creative, laid out like a display unit: this site's own ad for the
+           Song designer, so the space looks and clicks like an ad until a real unit
+           is configured. The Ad label stays on it either way. */
+        .ad-creative {
+            display: block; text-align: left; border-radius: 10px; padding: 10px 12px;
+            border: 1px solid var(--border);
+            background: linear-gradient(160deg, rgba(118,185,0,0.12), transparent 65%);
+        }
+        .ad-creative-label {
+            font-size: 10px; letter-spacing: 0.10em; text-transform: uppercase;
+            color: var(--text-dim); opacity: 0.85;
+        }
+        .ad-creative-title { margin-top: 6px; font-size: 15px; font-weight: 700; color: var(--text); }
+        .ad-creative-body { margin-top: 4px; font-size: 12px; line-height: 1.45; color: var(--text-dim); }
+        .ad-creative-cta {
+            margin-top: 10px; padding: 7px 14px; border-radius: 999px; border: none;
+            background: var(--accent); color: #0b0f0a; font-size: 12px; font-weight: 700;
+            cursor: pointer;
+        }
         .player-ad-skip {
             margin-top: 6px; padding: 10px 18px; border-radius: 999px;
             border: 1px solid var(--border); background: var(--surface); color: var(--text);
@@ -1454,9 +1475,7 @@ setTimeout(step,400);
         <button class="ad-slot-close" type="button" onclick="hideAdSlot()"
                 title="Hide this ad">&times;</button>
         <div class="ad-slot-label">Ad</div>
-        <div class="ad-slot-title">Space for a sponsor</div>
-        <div class="ad-slot-body">The library is free to browse. Nothing is loaded from another
-            company here until a sponsor is connected.</div>
+        <div class="ad-slot-body" id="adSlotBody"></div>
     </aside>
 
     <!-- The page's own cookie notice: one choice, stored in this browser. -->
@@ -7946,7 +7965,8 @@ setTimeout(step,400);
             const banner = document.getElementById('cookieBanner');
             if (banner) banner.hidden = true;
             const slot = document.getElementById('adSlot');
-            if (slot) slot.hidden = !accepted || localStorage.getItem('adsHidden') === '1';
+            if (slot) slot.hidden = true;
+            if (accepted) showAdSlot();
         }
 
         function hideAdSlot() {
@@ -7957,34 +7977,114 @@ setTimeout(step,400);
 
         (function initConsent() {
             let choice = '';
-            let hidden = '';
-            try {
-                choice = localStorage.getItem('cookieChoice') || '';
-                hidden = localStorage.getItem('adsHidden') || '';
-            } catch (err) { /* a browser that refuses storage shows the notice again */ }
+            try { choice = localStorage.getItem('cookieChoice') || ''; } catch (err) {
+                /* a browser that refuses storage shows the notice again */
+            }
             const banner = document.getElementById('cookieBanner');
             if (banner && !choice) banner.hidden = false;
-            const slot = document.getElementById('adSlot');
-            if (slot) slot.hidden = choice !== 'accept' || hidden === '1';
+            showAdSlot();
         })();
 
-        // The pre-roll covers the picture, then offers a skip. An embed plays on
-        // underneath it - a third-party frame cannot be paused from here - so this is
-        // a panel over the frame, not a gate on the other site's player.
+        // A real ad loads only with the publisher's own ids from config.js: with a
+        // blank client the panels stay house copy, and nothing is asked of an ad
+        // company - no unit, no script, no advertising cookie.
+        function adsConfigured() {
+            return Boolean(String(window.ADS_CLIENT || '').trim());
+        }
+
+        let adScriptRequested = false;
+        function loadAdNetwork() {
+            const client = String(window.ADS_CLIENT || '').trim();
+            if (!client || adScriptRequested || !adsAllowed()) return;
+            adScriptRequested = true;
+            const script = document.createElement('script');
+            script.async = true;
+            script.crossOrigin = 'anonymous';
+            script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client='
+                + encodeURIComponent(client);
+            document.head.appendChild(script);
+        }
+
+        // One placement. It answers false when there is no unit to show, so the caller
+        // keeps its own panel instead of leaving an empty frame on the page.
+        function renderAdUnit(container, slotId) {
+            if (!container) return false;
+            const client = String(window.ADS_CLIENT || '').trim();
+            const slot = String(slotId || '').trim();
+            if (!client || !slot || !adsAllowed()) return false;
+            container.innerHTML = '';
+            const unit = document.createElement('ins');
+            unit.className = 'adsbygoogle';
+            unit.style.display = 'block';
+            unit.setAttribute('data-ad-client', client);
+            unit.setAttribute('data-ad-slot', slot);
+            unit.setAttribute('data-ad-format', 'auto');
+            unit.setAttribute('data-full-width-responsive', 'true');
+            container.appendChild(unit);
+            loadAdNetwork();
+            try {
+                (window.adsbygoogle = window.adsbygoogle || []).push({});
+            } catch (err) {
+                return false;
+            }
+            return true;
+        }
+
+        // This site's own creative, built like a display unit. It is an ad for a page
+        // that exists here, not a pretend advertiser: the click opens Song designer.
+        function houseAdHtml() {
+            return `
+                <div class="ad-creative">
+                    <div class="ad-creative-label">Ad &middot; this site</div>
+                    <div class="ad-creative-title">Turn any track into a song</div>
+                    <div class="ad-creative-body">The Song designer writes and renders a piece
+                        from what you found here, on your own machine.</div>
+                    <button class="ad-creative-cta" type="button"
+                        onclick="closePlayer(); startLibrarySong()">Open Song designer</button>
+                </div>`;
+        }
+
+        // The slot beside the page: a real placement when one is configured, and the
+        // house creative otherwise. Hidden when ads are turned off or were hidden here.
+        function showAdSlot() {
+            const slot = document.getElementById('adSlot');
+            if (!slot) return;
+            let hidden = '';
+            try { hidden = localStorage.getItem('adsHidden') || ''; } catch (err) {}
+            slot.hidden = !adsAllowed() || hidden === '1';
+            if (slot.hidden) return;
+            const body = document.getElementById('adSlotBody');
+            if (!body) return;
+            if (renderAdUnit(body, window.ADS_SLOT)) return;
+            body.innerHTML = houseAdHtml();
+        }
+
+        // The ad holds the player: the video is mounted after it, not behind it, so a
+        // skip starts it at 0:00 instead of dropping in wherever it had been playing.
+        // Turned-off ads mount the player at once, with no panel at all.
         const AD_SECONDS = 5;
-        function showPlayerAd(video) {
-            if (!adsAllowed()) return;
+        function startPreRoll(video, onDone) {
+            if (!adsAllowed()) { onDone(); return; }
             const ad = document.createElement('div');
             ad.className = 'player-ad';
             ad.innerHTML = `
                 <div class="player-ad-label">Ad</div>
-                <div class="player-ad-title">Space for a sponsor</div>
-                <div class="player-ad-body">The library is free to browse. This is where a sponsor
-                    goes when one is connected.</div>
+                <div class="player-ad-unit"></div>
                 <button class="player-ad-skip" type="button" disabled>Skip ad in ${AD_SECONDS} s</button>`;
+            const holder = ad.querySelector('.player-ad-unit');
+            if (!renderAdUnit(holder, window.ADS_PREROLL_SLOT)) holder.innerHTML = houseAdHtml();
             const skip = ad.querySelector('.player-ad-skip');
             let left = AD_SECONDS;
-            const timer = setInterval(() => {
+            let done = false;
+            let timer = null;
+            const finish = () => {
+                if (done) return;
+                done = true;
+                if (timer) clearInterval(timer);
+                ad.remove();
+                onDone();
+            };
+            timer = setInterval(() => {
                 left -= 1;
                 if (left > 0) {
                     skip.textContent = `Skip ad in ${left} s`;
@@ -7994,7 +8094,7 @@ setTimeout(step,400);
                 skip.disabled = false;
                 skip.textContent = 'Skip ad';
             }, 1000);
-            skip.addEventListener('click', () => { clearInterval(timer); ad.remove(); });
+            skip.addEventListener('click', finish);
             video.appendChild(ad);
         }
 
@@ -8049,7 +8149,6 @@ setTimeout(step,400);
                 back.textContent = 'Back to the picture';
                 back.addEventListener('click', () => openPlayer(url, title, desc, thumbnail));
                 video.appendChild(back);
-                showPlayerAd(video);
             };
 
             // Plays the file this machine prepared. If it cannot be fetched, the
@@ -8260,8 +8359,11 @@ setTimeout(step,400);
                 }
                 playStream({ src: 'http://127.0.0.1:8080' + route, direct: direct, tokenless: tokenless });
             };
+            // Every start goes through the ad: the media is mounted by startPlayback,
+            // which the pre-roll calls once it has been skipped.
+            const beginWithAd = () => startPreRoll(video, startPlayback);
             const playButton = video.querySelector('.player-poster-play');
-            if (playButton) playButton.addEventListener('click', startPlayback);
+            if (playButton) playButton.addEventListener('click', beginWithAd);
             // Left as a real link on purpose: a scripted window.open from this
             // page was followed in the same tab by the browser, which threw the
             // search away and landed on the source site. A real link click opens
@@ -8270,7 +8372,7 @@ setTimeout(step,400);
             // things that open the source site are the buttons that say so.
             if (poster) poster.addEventListener('click', event => {
                 if (event.target.closest('button')) return;
-                startPlayback();
+                beginWithAd();
             });
 
             titleEl.textContent = title;

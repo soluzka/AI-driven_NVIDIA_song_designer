@@ -3176,17 +3176,14 @@ async function bumpD1Counter(env, field, amount, seed) {
         'INSERT OR IGNORE INTO library_stats (id, total_videos, total_searches, total_clicks) '
         + 'VALUES (1, ?, ?, ?)'
       ).bind(v, s, c),
-      // A counter below the cache has drifted, so it is raised to the cache first: the
-      // increment then lands on top of what the page was already showing.
+      // The cache is the floor for the video total only: the library's figure must
+      // never sit below a video the page has already shown, so the row is raised to
+      // it before the increment. Searches and clicks have no such floor - their
+      // counters only ever grow, and a cache that drifted above them is not a number
+      // the database should be stamped with.
       env.DB.prepare(
         'UPDATE library_stats SET total_videos = ? WHERE id = 1 AND total_videos < ?'
       ).bind(v, v),
-      env.DB.prepare(
-        'UPDATE library_stats SET total_searches = ? WHERE id = 1 AND total_searches < ?'
-      ).bind(s, s),
-      env.DB.prepare(
-        'UPDATE library_stats SET total_clicks = ? WHERE id = 1 AND total_clicks < ?'
-      ).bind(c, c),
       env.DB.prepare('UPDATE library_stats SET ' + column + ' = ' + column + ' + ? WHERE id = 1')
         .bind(amount),
       env.DB.prepare(

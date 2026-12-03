@@ -764,6 +764,19 @@
             position: absolute; top: 4px; right: 6px; background: none; border: none;
             color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer;
         }
+        .remix-min {
+            position: absolute; top: 4px; right: 26px; background: none; border: none;
+            color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer;
+        }
+        .remix-tab {
+            position: fixed; left: 16px; bottom: 56px; z-index: 45;
+            padding: 8px 14px; border-radius: 999px;
+            border: 1px solid var(--border); background: var(--surface2); color: var(--text);
+            font-size: 12px; font-weight: 600; cursor: pointer;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+        }
+        .remix-tab[hidden] { display: none; }
+        .remix-tab span { margin-left: 6px; opacity: 0.7; font-weight: 400; }
         .remix-label { font-size: 10px; letter-spacing: 0.10em; text-transform: uppercase; opacity: 0.85; }
         .remix-count { opacity: 0.7; text-transform: none; letter-spacing: 0; }
         .remix-title { margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--text); }
@@ -1214,13 +1227,17 @@
     <!-- One timed card for each song the search found: its stored category is
          what remix relevance means here, and the band is the same for all. -->
     <aside class="remix-card" id="remixCard" aria-live="polite" hidden>
-        <button class="remix-close" type="button" onclick="stopRemixCards()" title="Close">&times;</button>
+        <button class="remix-min" type="button" onclick="minimiseRemix()" title="Minimise">&minus;</button>
+        <button class="remix-close" type="button" onclick="closeRemixCard()"
+                title="Close until the next song">&times;</button>
         <div class="remix-label">Remix relevance <span class="remix-count" id="remixCount"></span></div>
         <div class="remix-title" id="remixTitle"></div>
         <div class="remix-category" id="remixCategory"></div>
         <div class="remix-note">Every category composes the same band and models; this clip
             is not sampled.</div>
     </aside>
+    <button class="remix-tab" id="remixTab" type="button" onclick="openRemixCards()" hidden
+            >Remix relevance <span id="remixTabCount"></span></button>
 
     <!-- Voice fit: one phrase in, the same phrase in the key and tone of the song -->
     <div class="fit-panel" id="fitPanel" hidden>
@@ -8034,14 +8051,40 @@ setTimeout(step,400);
         // every category, so the card says that instead of implying otherwise.
         let remixTimer = null;
         let remixIndex = 0;
+        let remixCurrent = null;
+        // open: the card shows. minimised: only the tab shows, and it stays a tab
+        // until it is opened. closed: the tab shows, and the next song brings the
+        // card back, so closing is not a switch that stays off.
+        let remixMode = 'open';
+        function renderRemixShell() {
+            const card = document.getElementById('remixCard');
+            const tab = document.getElementById('remixTab');
+            const has = Boolean(remixCurrent);
+            if (card) card.hidden = !(has && remixMode === 'open');
+            if (tab) tab.hidden = !(has && remixMode !== 'open');
+        }
+        function minimiseRemix() {
+            remixMode = 'minimised';
+            renderRemixShell();
+        }
+        function closeRemixCard() {
+            remixMode = 'closed';
+            renderRemixShell();
+        }
+        function openRemixCards() {
+            remixMode = 'open';
+            renderRemixShell();
+        }
         function stopRemixCards() {
             if (remixTimer) { clearInterval(remixTimer); remixTimer = null; }
-            const card = document.getElementById('remixCard');
-            if (card) card.hidden = true;
+            remixCurrent = null;
+            renderRemixShell();
         }
         function showRemixCard(video, number, total) {
             const card = document.getElementById('remixCard');
             if (!card || !video) return;
+            remixCurrent = { video, number, total };
+            if (remixMode === 'closed') remixMode = 'open';
             const title = document.getElementById('remixTitle');
             const category = document.getElementById('remixCategory');
             const count = document.getElementById('remixCount');
@@ -8079,13 +8122,16 @@ setTimeout(step,400);
                 }
             }
             if (count) count.textContent = number + ' of ' + total;
-            card.hidden = false;
+            const tabCount = document.getElementById('remixTabCount');
+            if (tabCount) tabCount.textContent = number + ' of ' + total;
+            renderRemixShell();
         }
         function startRemixCards() {
             const results = Array.isArray(window._lastResults) ? window._lastResults : [];
             stopRemixCards();
             if (!results.length) return;
             remixIndex = 0;
+            remixMode = 'open';
             const step = () => {
                 const video = results[remixIndex % results.length];
                 remixIndex += 1;

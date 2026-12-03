@@ -28,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 WORK = '/kaggle/working' if os.path.isdir('/kaggle/working') else '.'
@@ -568,10 +569,25 @@ for _ in range(40):
             with urllib.request.urlopen(url + '/health', timeout=8) as answer:
                 if answer.status == 200:
                     break
+                url = ''
+        except urllib.error.HTTPError as exc:
+            # The edge answering with a 5xx means the tunnel exists and has not reached
+            # this origin yet, which is a moment in a boot rather than a dead tunnel: the
+            # URL is kept so the join below can wait for the same host to answer.
+            say('  the tunnel answers', exc.code, '- waiting for it to reach the service')
+            if exc.code < 500:
+                url = ''
         except Exception:
             url = ''
 if not url:
     say('the tunnel did not come up; the service is still running on', PORT)
+    # The reason was only ever in the tunnel's own log, which nothing printed: a run
+    # ended at SystemExit 3 with no word about what cloudflared said.
+    try:
+        say('end of tunnel.log:')
+        say(open(tunnel_log).read()[-1200:])
+    except OSError as exc:
+        say('  no tunnel.log:', exc)
     raise SystemExit(3)
 say('tunnel:', url)
 

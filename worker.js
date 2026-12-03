@@ -759,6 +759,26 @@ async function startGpu(request, env, url) {
   // Read once and used by the cooldown and the boot window below: a press whose
   // run never got a card is refunded, so neither clock is spent on it.
   const seen = await readRun();
+  // Kaggle holds the last version without giving it a container: this account is not
+  // being scheduled. A push now adds one more version to that queue and restarts the
+  // clock that says how long it has been stuck, which is how a notebook ends up looking
+  // like it has been "queued" forever. So nothing is pushed - the start refuses and
+  // says why, and the one version already queued is left to start if Kaggle frees a card.
+  const heldBegan = runBegan(seen.run);
+  const heldFor = heldBegan ? Date.now() - heldBegan : 0;
+  if (String((seen.run && seen.run.state) || '').toLowerCase() === 'queued'
+      && heldFor > GPU_QUEUE_STALL_MS) {
+    return json({
+      configured: true,
+      started: false,
+      queued: true,
+      queuedMinutes: Math.round(heldFor / 60000),
+      error: 'Kaggle has held the queued version for ' + Math.round(heldFor / 60000)
+        + ' minutes without giving it a GPU. Pushing again would only add another version to that '
+        + 'queue and restart this wait, so nothing was pushed. The version already queued starts by '
+        + 'itself the moment Kaggle allocates a card.',
+    }, 503);
+  }
   const last = seen.lastStart;
   const waited = Date.now() - last;
   if (last && waited < GPU_COOLDOWN_MS) {

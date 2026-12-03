@@ -24,26 +24,6 @@ const _onLocalMachine = /^(127\.|localhost$|\[::1\]$)/.test(location.hostname);
 const _onLocalNetwork = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
 window.DOWNLOAD_API = (_onLocalMachine || _onLocalNetwork) ? '' : 'http://127.0.0.1:5001';
 
-// Real ads: paste the publisher's own ids here to show sponsored placements.
-//
-// Empty keeps the page's own panels: no script is fetched from an ad company, no
-// unit is requested, and no advertising cookie is set. ADS_CLIENT is the page's
-// AdSense publisher id (ca-pub-…); ADS_SLOT is the display placement in the panel
-// low on the right; ADS_PREROLL_SLOT is the unit shown in the player before a video
-// starts. AdSense serves display units only - a skippable video ad of its own needs
-// an ad server such as Google Ad Manager, which is a different integration.
-window.ADS_CLIENT = '';
-window.ADS_SLOT = '';
-window.ADS_PREROLL_SLOT = '';
-
-// Third-party inventory: paste an ad tag here - the https URL a network gives you
-// for a placement - and the slot loads it in a sandboxed frame. This is how
-// inventory that is not AdSense arrives (a partner's tag, a network's own JS
-// placement). An empty URL loads nothing. The same values can be pasted in the
-// page's "Connect a network" panel, which keeps them in that browser.
-window.ADS_TAG = '';
-window.ADS_TAG_PREROLL = '';
-
 // Where the song service lives, when not on this origin.
 //
 // Same reasoning as above: song_service/app.py runs ACE-Step and the lyric model

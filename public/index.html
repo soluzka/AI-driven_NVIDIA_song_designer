@@ -738,8 +738,6 @@
         }
         .player-ad-title { font-size: 18px; font-weight: 600; }
         .player-ad-body { font-size: 13px; color: var(--text-dim); max-width: 420px; line-height: 1.5; }
-        .player-ad-unit { width: 100%; max-width: 420px; min-height: 90px; }
-        .ad-slot-body .adsbygoogle { min-height: 100px; }
         /* A house creative, laid out like a display unit: this site's own ad for the
            Song designer, so the space looks and clicks like an ad until a real unit
            is configured. The Ad label stays on it either way. */
@@ -759,32 +757,6 @@
             background: var(--accent); color: #0b0f0a; font-size: 12px; font-weight: 700;
             cursor: pointer;
         }
-        .ad-slot-foot { margin-top: 10px; display: flex; justify-content: flex-end; }
-        .ad-slot-connect {
-            background: none; border: none; padding: 0; cursor: pointer;
-            color: var(--text-dim); font-size: 11px; text-decoration: underline;
-        }
-        /* Where the owner connects a network: the values stay in this browser. */
-        .ad-panel {
-            position: fixed; inset: 0; z-index: 70; display: flex;
-            align-items: center; justify-content: center; padding: 16px;
-            background: rgba(0,0,0,0.55);
-        }
-        .ad-panel[hidden] { display: none; }
-        .ad-panel-box {
-            width: min(520px, 100%); max-height: calc(100% - 32px); overflow: auto;
-            background: var(--surface); border: 1px solid var(--border);
-            border-radius: 14px; padding: 16px 18px; color: var(--text); font-size: 13px;
-        }
-        .ad-panel-title { font-size: 16px; font-weight: 700; }
-        .ad-panel-note { margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
-        .ad-field { display: block; margin-top: 12px; font-size: 11px; color: var(--text-dim); }
-        .ad-field input {
-            display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
-            border-radius: 8px; border: 1px solid var(--border);
-            background: var(--surface2); color: var(--text); font-size: 12px;
-        }
-        .ad-panel-actions { display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; }
         .player-ad-skip {
             margin-top: 6px; padding: 10px 18px; border-radius: 999px;
             border: 1px solid var(--border); background: var(--surface); color: var(--text);
@@ -1502,45 +1474,7 @@ setTimeout(step,400);
                 title="Hide this ad">&times;</button>
         <div class="ad-slot-label">Ad</div>
         <div class="ad-slot-body" id="adSlotBody"></div>
-        <div class="ad-slot-foot">
-            <button class="ad-slot-connect" type="button" onclick="openAdPanel()">Connect a network</button>
-        </div>
     </aside>
-
-    <!-- Where the owner connects an ad network: ids and tags stay in this browser. -->
-    <div class="ad-panel" id="adPanel" hidden>
-        <div class="ad-panel-box">
-            <div class="ad-panel-title">Connect an ad network</div>
-            <div class="ad-panel-note">Paste the publisher ids or a third-party tag. They are kept in
-                this browser only; the same values can go in config.js for every visitor.</div>
-            <label class="ad-field">Publisher id (ca-pub-&#8230;)
-                <input id="adFieldClient" placeholder="ca-pub-&#8230;"></label>
-            <label class="ad-field">Sidebar slot
-                <input id="adFieldSlot" placeholder="1234567890"></label>
-            <label class="ad-field">Pre-roll slot
-                <input id="adFieldPreroll" placeholder="1234567890"></label>
-            <label class="ad-field">Sidebar tag (https://&#8230;)
-                <input id="adFieldTag" placeholder="https://"></label>
-            <label class="ad-field">Pre-roll tag (https://&#8230;)
-                <input id="adFieldTagPreroll" placeholder="https://"></label>
-            <div class="ad-panel-actions">
-                <button class="cookie-btn primary" type="button" onclick="saveAdSettings()">Save</button>
-                <button class="cookie-btn" type="button" onclick="closeAdPanel()">Cancel</button>
-                <button class="cookie-btn" type="button" onclick="clearAdSettings()">Clear</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- The page's own cookie notice: one choice, stored in this browser. -->
-    <div class="cookie-banner" id="cookieBanner" role="dialog" aria-live="polite" hidden>
-        <span>This page keeps your searches and clicks in this browser so the counters survive a
-            reload. No advertising cookies are set. Accept remembers that; Decline keeps the page
-            working with only what a search needs.</span>
-        <div class="cookie-choices">
-            <button class="cookie-btn primary" type="button" onclick="chooseCookies(true)">Accept</button>
-            <button class="cookie-btn" type="button" onclick="chooseCookies(false)">Decline</button>
-        </div>
-    </div>
 
     <!-- Toasts -->
     <div class="toast-container" id="toastContainer"></div>
@@ -8036,172 +7970,33 @@ setTimeout(step,400);
             const banner = document.getElementById('cookieBanner');
             if (banner && !choice) banner.hidden = false;
             showAdSlot();
-            // The collection is cached on load, so a pre-roll paints from it without
-            // waiting for a request when a video starts.
-            loadAdCollection();
         })();
 
-        // A real ad loads only with the publisher's own ids from config.js: with a
-        // blank client the panels stay house copy, and nothing is asked of an ad
-        // company - no unit, no script, no advertising cookie.
-        // Where the ids come from: what the owner pasted in "Connect a network" in
-        // this browser, or the defaults in config.js. A blank value means no network
-        // is connected, and then nothing is asked of an ad company.
-        function adSettings() {
-            const read = (key, fallback) => {
-                try {
-                    const saved = localStorage.getItem(key);
-                    if (saved !== null) return String(saved).trim();
-                } catch (err) {}
-                return String(fallback || '').trim();
-            };
-            return {
-                client: read('adClient', window.ADS_CLIENT),
-                slot: read('adSlotId', window.ADS_SLOT),
-                preroll: read('adPrerollSlot', window.ADS_PREROLL_SLOT),
-                tag: read('adTag', window.ADS_TAG),
-                tagPreroll: read('adTagPreroll', window.ADS_TAG_PREROLL),
-            };
+        // The slot's creative: this site's own ad for the Song designer, built like a
+        // display unit. No ad network is connected here, so this panel is the only
+        // thing that ever paints, and nothing is requested from an ad company.
+        function houseAdHtml() {
+            return `
+                <div class="ad-creative">
+                    <div class="ad-creative-label">Ad &middot; this site</div>
+                    <div class="ad-creative-title">Turn any track into a song</div>
+                    <div class="ad-creative-body">The Song designer writes and renders a piece
+                        from what you found here, on your own machine.</div>
+                    <button class="ad-creative-cta" type="button">Open Song designer</button>
+                </div>`;
         }
 
-        function adsConfigured() {
-            const settings = adSettings();
-            return Boolean(settings.client || settings.tag || settings.tagPreroll);
-        }
-
-        let adScriptRequested = false;
-        function loadAdNetwork() {
-            const client = adSettings().client;
-            if (!client || adScriptRequested || !adsAllowed()) return;
-            adScriptRequested = true;
-            const script = document.createElement('script');
-            script.async = true;
-            script.crossOrigin = 'anonymous';
-            script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client='
-                + encodeURIComponent(client);
-            document.head.appendChild(script);
-        }
-
-        // One placement, in this order: a configured AdSense unit, then a third-party
-        // tag in a sandboxed frame, then false so the caller paints its own creative.
-        function renderAdUnit(container, adsenseSlot, tagUrl) {
-            if (!container || !adsAllowed()) return false;
-            const settings = adSettings();
-            const slot = String(adsenseSlot || '').trim();
-            const tag = String(tagUrl || '').trim();
-            if (settings.client && slot) {
-                container.innerHTML = '';
-                const unit = document.createElement('ins');
-                unit.className = 'adsbygoogle';
-                unit.style.display = 'block';
-                unit.setAttribute('data-ad-client', settings.client);
-                unit.setAttribute('data-ad-slot', slot);
-                unit.setAttribute('data-ad-format', 'auto');
-                unit.setAttribute('data-full-width-responsive', 'true');
-                container.appendChild(unit);
-                loadAdNetwork();
-                try {
-                    (window.adsbygoogle = window.adsbygoogle || []).push({});
-                } catch (err) {
-                    return false;
-                }
-                return true;
-            }
-            if (tag) {
-                // Only a real https tag, so a pasted value cannot become a script on
-                // this page. The frame keeps the tag to its own document.
-                if (!/^https:\/\//i.test(tag)) return false;
-                container.innerHTML = '';
-                const frame = document.createElement('iframe');
-                frame.src = tag;
-                frame.title = 'Advertisement';
-                frame.loading = 'lazy';
-                frame.style.cssText = 'width:100%;height:250px;border:0;display:block';
-                frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-forms');
-                frame.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
-                container.appendChild(frame);
-                return true;
-            }
-            return false;
-        }
-
-        // The ad collection is fetched once and cached in this browser: the page asks
-        // the Worker, which answers from KV and lets the edge cache it for five
-        // minutes, and a reload inside ten reuses the copy here.
-        const AD_COLLECTION_KEY = 'adsCollection';
-        const AD_COLLECTION_MS = 10 * 60 * 1000;
-        let adCollection = null;
-        async function loadAdCollection() {
-            let saved = null;
-            try {
-                const text = localStorage.getItem(AD_COLLECTION_KEY);
-                if (text) saved = JSON.parse(text);
-            } catch (err) {}
-            if (saved && Array.isArray(saved.ads) && Date.now() - Number(saved.at || 0) < AD_COLLECTION_MS) {
-                adCollection = saved.ads;
-                return adCollection;
-            }
-            try {
-                const response = await fetchBounded('api/ads', {}, 8000);
-                const doc = await response.json();
-                if (doc && Array.isArray(doc.ads) && doc.ads.length) {
-                    adCollection = doc.ads;
-                    try {
-                        localStorage.setItem(AD_COLLECTION_KEY, JSON.stringify({ at: Date.now(), ads: doc.ads }));
-                    } catch (err) {}
-                    return adCollection;
-                }
-            } catch (err) {}
-            adCollection = saved && Array.isArray(saved.ads) ? saved.ads : (adCollection || []);
-            return adCollection;
-        }
-
-        // One creative for a slot, from what is cached. A slot of "any" answers both.
-        function pickAd(slot) {
-            const list = (adCollection || []).filter((ad) => ad && (!ad.slot || ad.slot === 'any' || ad.slot === slot));
-            if (!list.length) return null;
-            return list[Math.floor(Math.random() * list.length)];
-        }
-
-        // The click on a creative: a real address opens in its own tab, and a house
-        // one opens the page here rather than pretending to be an advertiser.
         function wireAdCreative(container) {
             const button = container && container.querySelector('.ad-creative-cta');
             if (!button) return;
             button.addEventListener('click', () => {
-                const href = button.getAttribute('data-ad-href') || '';
-                if (/^https?:\/\//i.test(href)) {
-                    window.open(href, '_blank', 'noopener');
-                    return;
-                }
                 closePlayer();
                 if (typeof startLibrarySong === 'function') startLibrarySong();
             });
         }
 
-        // The creative: one from the cached collection when there is one, otherwise
-        // this site's own ad for the Song designer. It is a real ad for a page that
-        // exists here, not a pretend advertiser.
-        function houseAdHtml(ad) {
-            const pick = ad || {};
-            const label = escapeHtml(pick.label || 'Ad \u00b7 this site');
-            const title = escapeHtml(pick.title || 'Turn any track into a song');
-            const body = escapeHtml(pick.body
-                || 'The Song designer writes and renders a piece from what you found here, on your own machine.');
-            const cta = escapeHtml(pick.cta || 'Open Song designer');
-            return `
-                <div class="ad-creative">
-                    <div class="ad-creative-label">${label}</div>
-                    <div class="ad-creative-title">${title}</div>
-                    <div class="ad-creative-body">${body}</div>
-                    <button class="ad-creative-cta" type="button"
-                        data-ad-href="${escapeAttr(pick.href || '')}">${cta}</button>
-                </div>`;
-        }
-
-        // The slot beside the page: a real placement when one is configured, and the
-        // cached creative otherwise. Hidden when ads are off or were hidden here.
-        async function showAdSlot() {
+        // The slot beside the page: hidden when ads are turned off or were hidden here.
+        function showAdSlot() {
             const slot = document.getElementById('adSlot');
             if (!slot) return;
             let hidden = '';
@@ -8210,10 +8005,7 @@ setTimeout(step,400);
             if (slot.hidden) return;
             const body = document.getElementById('adSlotBody');
             if (!body) return;
-            const settings = adSettings();
-            if (renderAdUnit(body, settings.slot, settings.tag)) return;
-            await loadAdCollection();
-            body.innerHTML = houseAdHtml(pickAd('sidebar'));
+            body.innerHTML = houseAdHtml();
             wireAdCreative(body);
         }
 
@@ -8234,15 +8026,12 @@ setTimeout(step,400);
                 }
                 const ad = document.createElement('div');
                 ad.className = 'player-ad';
-                const settings = adSettings();
                 ad.innerHTML = `
                     <div class="player-ad-label">Ad</div>
                     <div class="player-ad-unit"></div>
                     <button class="player-ad-skip" type="button" disabled>Skip ad in ${AD_SECONDS} s</button>`;
                 const holder = ad.querySelector('.player-ad-unit');
-                if (!renderAdUnit(holder, settings.preroll, settings.tagPreroll)) {
-                    holder.innerHTML = houseAdHtml(pickAd('preroll'));
-                }
+                holder.innerHTML = houseAdHtml();
                 wireAdCreative(holder);
                 const skip = ad.querySelector('.player-ad-skip');
                 let left = AD_SECONDS;
@@ -8274,51 +8063,6 @@ setTimeout(step,400);
             } catch (err) {
                 console.error('[ads] the pre-roll failed, the video plays on:', err);
             }
-        }
-
-        // The owner's own panel: the ids and tags stay in this browser.
-        function openAdPanel() {
-            const panel = document.getElementById('adPanel');
-            if (!panel) return;
-            const settings = adSettings();
-            document.getElementById('adFieldClient').value = settings.client;
-            document.getElementById('adFieldSlot').value = settings.slot;
-            document.getElementById('adFieldPreroll').value = settings.preroll;
-            document.getElementById('adFieldTag').value = settings.tag;
-            document.getElementById('adFieldTagPreroll').value = settings.tagPreroll;
-            panel.hidden = false;
-        }
-
-        function closeAdPanel() {
-            const panel = document.getElementById('adPanel');
-            if (panel) panel.hidden = true;
-        }
-
-        function saveAdSettings() {
-            const save = (key, id) => {
-                const field = document.getElementById(id);
-                const value = String((field && field.value) || '').trim();
-                try {
-                    if (value) localStorage.setItem(key, value);
-                    else localStorage.removeItem(key);
-                } catch (err) {}
-            };
-            save('adClient', 'adFieldClient');
-            save('adSlotId', 'adFieldSlot');
-            save('adPrerollSlot', 'adFieldPreroll');
-            save('adTag', 'adFieldTag');
-            save('adTagPreroll', 'adFieldTagPreroll');
-            closeAdPanel();
-            showAdSlot();
-            showToast('success', 'Ad network saved', 'The next slot paint uses it in this browser.');
-        }
-
-        function clearAdSettings() {
-            for (const key of ['adClient', 'adSlotId', 'adPrerollSlot', 'adTag', 'adTagPreroll']) {
-                try { localStorage.removeItem(key); } catch (err) {}
-            }
-            closeAdPanel();
-            showAdSlot();
         }
 
         function openPlayer(url, title, desc, thumbnail) {

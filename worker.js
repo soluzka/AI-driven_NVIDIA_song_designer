@@ -827,7 +827,12 @@ async function startGpu(request, env, url) {
     // Only a run Kaggle still holds can be booting: a failed, finished, or
     // never-allocated one is replaced by a new push at no cost, and waiting out the
     // window on it is what locked Start Kaggle for ninety minutes on nothing.
-    const alive = runAlive(seen.run) && !seen.refused && !queuedStale;
+    // Only a state Kaggle actually reported can be a boot in progress. An empty state
+    // means the status call failed, and runAlive() treats that as alive, so a press made
+    // while a version was queued answered this 90-minute message instead of the
+    // countdown - the same dead end in the oldest shape.
+    const alive = Boolean(seen.run && seen.run.state)
+      && runAlive(seen.run) && !seen.refused && !queuedStale;
     // Joined and gone: the run ended, so the start is allowed even inside the window.
     if (storable && since && alive && Date.now() - since < GPU_BOOT_WINDOW_MS && !(seen.joined >= since)) {
       const booted = Math.round((Date.now() - since) / 60000);

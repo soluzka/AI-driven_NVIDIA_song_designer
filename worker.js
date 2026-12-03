@@ -379,15 +379,17 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     'import os, runpy, sys',
     '',
     "CODE = ''",
-    "for _cand in ('/kaggle/input/" + codeDataset.split('/')[1] + "/repo',"
+    "for _cand in ('/kaggle/input/datasets/" + codeDataset + "/repo',"
+      + " '/kaggle/input/" + codeDataset.split('/')[1] + "/repo',"
       + " '/kaggle/input/datasets/" + codeDataset + "',"
       + " '/kaggle/input/" + codeDataset.split('/')[1] + "'):",
     "    if os.path.isfile(os.path.join(_cand, 'public', 'song_gpu_offline.py')):",
     "        CODE = _cand",
     "        break",
-    "# An interactive session can mount a dataset at a different depth from a batch",
-    "# run, and exiting on the first path it expected is what killed the interactive",
-    "# run with SystemExit: 2 before anything was said. This walks the mount instead.",
+    "# An interactive session mounts the dataset under /kaggle/input/datasets, while a",
+    "# batch run mounts it at /kaggle/input/<slug>. Looking only at the batch layout is",
+    "# what killed the interactive run with SystemExit: 2 before it said anything, so",
+    "# both are tried and then the mount is walked.",
     "if not CODE:",
     "    for _root, _dirs, _files in os.walk('/kaggle/input'):",
     "        if 'song_gpu_offline.py' in _files and os.path.basename(_root) == 'public':",

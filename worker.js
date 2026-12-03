@@ -683,18 +683,24 @@ async function startGpu(request, env, url) {
       };
     }
   } catch (err) {}
-  if (listed && listed.sameAsVersion16) {
-    const seen = await readRun();
+  // Reusing the listed version is for a run Kaggle is already holding: queued, or
+  // running. With nothing held there is no run to wait on, and reusing it forever meant
+  // the press could never start the boot - so the push below is what a press does then.
+  const held = await readRun();
+  const heldState = String((held.run && held.run.state) || '').trim();
+  const busy = heldState === 'queued' || heldState === 'running';
+  if (busy) {
     return json({
       configured: true,
       started: false,
       reused: true,
-      status: seen.run,
+      status: held.run,
       quota: await kaggleQuota(auth),
       stored: listed,
-      note: 'The version Kaggle lists already is the version-16 boot, so this press wrote '
-        + 'nothing: no new version was created and nothing new was queued. Its run is the one '
-        + 'to start, and status says where it stands.',
+      note: 'Kaggle is already holding a run of this kernel (state: ' + heldState + '), so '
+        + 'this press wrote nothing and queued nothing: a second request would only wait '
+        + 'behind the first. The listed version is read back and stored.sameAsVersion16 says '
+        + 'whether it is the version-16 boot.',
     });
   }
   // One shape name, used twice: the API field and the notebook's own metadata, so a

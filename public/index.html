@@ -1485,7 +1485,7 @@ setTimeout(step,400);
         <a href="samples/LICENSE-FluidR3_GM.txt" target="_blank" rel="noopener noreferrer">licence and credits</a>
     </footer>
 
-    <script src="config.js?v=20261203-2315"></script>
+    <script src="config.js?v=20261203-2320"></script>
     <!-- Vendored (Socket.IO 4.7.5) instead of a CDN link: the page then has no
          third-party script to fetch at runtime, and works on any host. -->
     <script src="vendor/socket.io.min.js"></script>
@@ -8019,6 +8019,13 @@ setTimeout(step,400);
         try {
             localStorage.removeItem('adsHidden');
             localStorage.removeItem('adsCollection');
+            // Google's demo units are not inventory: a path or tag left over from
+            // the versions that wired them is removed, so the demo creative
+            // cannot come back from this browser either.
+            ['adsPath', 'adsTag', 'adsScript'].forEach((key) => {
+                const value = String(localStorage.getItem(key) || '');
+                if (/\/(6355419|21775744923)\//.test(value)) localStorage.removeItem(key);
+            });
         } catch (err) {}
 
         function loadAdSense(client) {
@@ -8068,10 +8075,14 @@ setTimeout(step,400);
                             // "showing" nothing after a close and an open.
                             if (!event.isEmpty) return;
                             const own = document.getElementById(event.slot.getSlotElementId());
-                            if (own) own.remove();
-                            const body = document.getElementById('adSlotBody');
-                            if (body && !body.querySelector('iframe')) {
-                                body.innerHTML = '<div class="ad-note">No ad was available for this space.</div>';
+                            // Only a holder still on the page is cleared: a late
+                            // event from a slot that was already replaced is what
+                            // wiped the ad the moment it appeared.
+                            if (!own || !own.isConnected) return;
+                            own.remove();
+                            const empty = document.getElementById('adSlotBody');
+                            if (empty && !empty.querySelector('iframe')) {
+                                empty.innerHTML = '<div class="ad-note">No ad was available for this space.</div>';
                             }
                         });
                         window.googletag.enableServices();

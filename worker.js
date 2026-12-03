@@ -498,6 +498,46 @@ function refusedRun(run, failure, lastStart, joined) {
   return '';
 }
 
+async function kaggleStatus(env, auth) {
+  const run = { lastRunTime: null, state: '', failure: '' };
+  try {
+    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/list?user='
+      + encodeURIComponent(auth.handle), { headers: { authorization: auth.header } });
+    if (answer.ok) {
+      const body = await answer.json();
+      const mine = Array.isArray(body) ? body.find((k) => String(k.ref || '').endsWith('/' + GPU_SLUG)) : null;
+      run.lastRunTime = (mine && mine.lastRunTime) || null;
+    }
+  } catch (err) {}
+  try {
+    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/status?userName='
+      + encodeURIComponent(auth.handle) + '&kernelSlug=' + GPU_SLUG,
+      { headers: { authorization: auth.header } });
+    if (answer.ok) {
+      const body = await answer.json();
+      run.state = String((body && body.status) || '').toLowerCase();
+      run.failure = String((body && body.failureMessage) || '').trim().slice(0, 300);
+    }
+  } catch (err) {}
+  return run;
+}
+async function kaggleFailureLine(auth, run) {
+  if (!run || !/error|fail|cancel/.test(run.state || '')) return '';
+  if (run.failure) return run.failure;
+  try {
+    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/output?userName='
+      + encodeURIComponent(auth.handle) + '&kernelSlug=' + GPU_SLUG,
+      { headers: { authorization: auth.header } });
+    if (!answer.ok) return '';
+    const body = await answer.json();
+    const log = String((body && body.log) || '');
+    const line = log.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      .filter((l) => GPU_QUOTA.test(l) || /^error|exceeded|refused/i.test(l)).pop();
+    return (line || '').slice(0, 300);
+  } catch (err) {
+    return '';
+  }
+}
 async function startGpu(request, env, url) {
   const auth = kaggleAuth(env);
   // These two timestamps used to live in this Worker's STATS KV, whose daily write
@@ -568,7 +608,9 @@ async function startGpu(request, env, url) {
   };
 
   if (request.method === 'OPTIONS') return new Response('', { status: 204 });
-  if (url.pathname === '/api/gpu/status') return json(await state());
+  if (url.pathname === '/api/gpu/status') {
+    try { return json(await state()); } catch (err) { return json({ error: String((err && (err.stack || err.message)) || err).slice(0, 400) }, 500); }
+  }
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
 
   if (!auth || !auth.user) {
@@ -785,7 +827,16 @@ async function readPool(env) {
   // first, which is what made both cards look offline.
   merged.sort((a, b) => Number(b.joined || 0) - Number(a.joined || 0));
   lastPoolSource = baseList ? 'pool+kv' : (remote ? 'kv-fallback ' + remote + ' ' + remoteNote : 'kv');
-  return livePool(merged);
+  const live = await livePool(merged);
+  // The register is pruned, not just filtered: an address that did not answer stayed in
+  // this Worker's KV for seven days and was listed as a GPU on every page load, so the
+  // header counted machines that were gone. Removing it here is what makes the count
+  // and the list the same thing.
+  if (env.STATS) {
+    const keep = pool.filter((entry) => live.some((item) => item.url === entry.url));
+    if (keep.length !== pool.length) await writePool(env, keep);
+  }
+  return live;
 }
 
 // --- which of those addresses answers ----------------------------------------

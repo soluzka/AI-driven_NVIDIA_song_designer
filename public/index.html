@@ -782,6 +782,13 @@
         .remix-title { margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--text); }
         .remix-category { margin-top: 4px; }
         .remix-note { margin-top: 6px; font-size: 11px; line-height: 1.4; opacity: 0.85; }
+        .remix-open {
+            margin-top: 10px; width: 100%; padding: 7px 10px; border-radius: 8px;
+            border: 1px solid var(--border); background: var(--surface); color: var(--text);
+            font-size: 12px; font-weight: 600; cursor: pointer; text-align: center;
+        }
+        .remix-open:hover { border-color: var(--accent); color: var(--accent); }
+        .remix-open[hidden] { display: none; }
         /* The cookie notice is the page's own: it stores one choice in this browser. */
         .cookie-banner {
             position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
@@ -1235,6 +1242,8 @@
         <div class="remix-category" id="remixCategory"></div>
         <div class="remix-note">Every category composes the same band and models; this clip
             is not sampled.</div>
+        <button class="remix-open" id="remixOpen" type="button" onclick="openRemixTrack()"
+                >Open track</button>
     </aside>
     <button class="remix-tab" id="remixTab" type="button" onclick="openRemixCards()" hidden
             >Remix relevance <span id="remixTabCount"></span></button>
@@ -8096,6 +8105,22 @@ setTimeout(step,400);
             remixMode = 'open';
             renderRemixShell();
         }
+        // The song the card is on opens in the browser from here: the page the
+        // listing lives on, not the page around it.
+        function openRemixTrack() {
+            const video = remixCurrent && remixCurrent.video;
+            if (!video) return;
+            const url = video.url || video.u || '';
+            if (!url) return;
+            window.open(url, '_blank', 'noopener');
+        }
+        function remixOpenLabel(video) {
+            const url = video && (video.url || video.u);
+            if (!url) return '';
+            let host = '';
+            try { host = new URL(url).hostname.replace(/^www\./, ''); } catch (err) { host = ''; }
+            return host ? 'Open on ' + host : 'Open track';
+        }
         let remixStep = null;
         let remixPaused = false;
         function stopRemixCards() {
@@ -8167,6 +8192,12 @@ setTimeout(step,400);
             if (count) count.textContent = number + ' of ' + total;
             const tabCount = document.getElementById('remixTabCount');
             if (tabCount) tabCount.textContent = number + ' of ' + total;
+            const openButton = document.getElementById('remixOpen');
+            if (openButton) {
+                const label = remixOpenLabel(video);
+                openButton.textContent = label || 'Open track';
+                openButton.hidden = !label;
+            }
             renderRemixShell();
         }
         function startRemixCards() {

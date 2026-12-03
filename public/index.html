@@ -1202,6 +1202,14 @@
                                competes with the two sessions Kaggle's queue already holds.">
                     Start in the Kaggle editor
                 </button>
+                <!-- The editor is Kaggle's page, so no script on this site can press its
+                     Run All. A bookmarklet runs inside that page instead: drag it to the
+                     bookmarks bar once, then press it on the editor. A view-only page has
+                     no Run control, and it says so rather than pretending. -->
+                <a class="fit-act install-act" id="startInEditorBookmarklet"
+                   href="javascript:(function(){var t=function(s){return [].slice.call(document.querySelectorAll(s))};var all=t('button,[role=menuitem]');var run=all.filter(function(e){return /run all/i.test(e.textContent||'')});if(run.length){run[0].click();return}var menu=t('button').filter(function(e){return (e.textContent||'').trim()==='Run'});if(menu.length){menu[0].click();setTimeout(function(){var item=t('[role=menuitem]').filter(function(e){return /run all/i.test(e.textContent||'')});if(item.length){item[0].click();return}alert('This page has no Run All: Kaggle shows the editor only to its owner.')},400);return}alert('This page has no Run control, so it is a view-only notebook: Kaggle runs a kernel only for its owner. Copy & edit forks your own copy, which has no join key.')})()">
+                    Start it in the editor (bookmarklet)
+                </a>
                 <!-- Said next to the button, because it is the thing that decides what a
                      press gets: a Kaggle account has to exist, and Kaggle ends a session
                      on its own clock. -->
@@ -6337,7 +6345,11 @@
                 forButton.textContent = text;
                 forButton.disabled = busy;
             };
-            label('Starting it on Kaggle…', true, button);
+            label('Opening the Kaggle editor…', true, button);
+            // Opened on the click itself, because a tab opened after an await is what the
+            // browser blocks. This site's /edit redirects to the notebook's editor, and
+            // Kaggle's own session decides whether that is the editor or a view-only page.
+            try { window.open('/edit', '_blank', 'noopener'); } catch (err) {}
             try {
                 const answer = await fetchBounded('/api/gpu/start', { method: 'POST' }, 40000);
                 const said = await answer.json().catch(() => ({}));
@@ -6351,8 +6363,9 @@
                     // The editor is where this notebook has actually run, so the press opens
                     // that route instead of claiming a batch run it cannot start.
                     label(was, false, button);
-                    showToast('info', 'Start it in the Kaggle editor',
-                        said.note || 'Open the editor and press Run All with a GPU T4 x2 session.');
+                    showToast('info', 'The Kaggle editor is open',
+                        (said.note || 'Set Session options to GPU T4 x2 and press Run All.')
+                        + ' The Start it in the editor bookmarklet presses Run All for you.');
                 } else {
                     label(was, false, button);
                     const wait = said.retryInSeconds ? Math.ceil(said.retryInSeconds / 60) + ' minutes' : '';

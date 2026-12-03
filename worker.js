@@ -154,6 +154,21 @@ export default {
       });
     }
 
+    // The editor, reached through this site so no answer has to print the account name:
+    // a browser follows the redirect itself, and only Kaggle's own session decides
+    // whether the editor or its view-only page is what comes back.
+    if (url.pathname === '/edit' && (request.method === 'GET' || request.method === 'HEAD')) {
+      const auth = kaggleAuth(env);
+      if (!auth) return json({ error: 'No Kaggle account is set on this deployment yet.' }, 501);
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG + '/edit',
+          'cache-control': 'no-store',
+        },
+      });
+    }
+
     if (url.pathname === '/api/song/probe') {
       return songProbe(url);
     }
@@ -719,7 +734,7 @@ async function startGpu(request, env, url) {
       configured: true,
       started: false,
       route: 'editor',
-      editor: 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG + '/edit',
+      editor: '/edit',
       status: held.run,
       quota: await kaggleQuota(auth),
       stored: listed,
@@ -873,7 +888,7 @@ async function startGpu(request, env, url) {
       };
     }
   } catch (err) {}
-  const editor = 'https://www.kaggle.com/code/' + auth.handle + '/' + GPU_SLUG + '/edit';
+  const editor = '/edit';
   return json({
     configured: true,
     started: true,

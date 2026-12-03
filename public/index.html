@@ -5522,48 +5522,12 @@
                 if (String(window.remoteSongApi || '') !== beforeAddress && typeof refreshGpu === 'function') {
                     refreshGpu();
                 }
-                // A machine that was started ten minutes ago is not in the pool yet, and
-                // that is the normal state of a boot: the weights load, the voice starts,
-                // the tunnel opens, and only then does the card announce itself. Red for
-                // that whole quarter of an hour said "nothing is running" to someone who
-                // had just pressed Start. The site knows when a boot was asked for, so it
-                // says so - and only when none was does the empty pool mean idle.
-                let booting = 0;
-                if (!count) {
-                    try {
-                        const started = await fetchBounded('/api/gpu/status', { cache: 'no-store' }, 6000);
-                        if (started.ok) {
-                            const gpuInfo = await started.json();
-                            // Two clocks, because a card is booted two ways: by Start on
-                            // this page, and by a run started on Kaggle itself - Run all
-                            // in the notebook, or a version pushed from this repo. Only
-                            // the first was looked at, so a card warming from the second
-                            // read as idle and the badge stayed red through the whole
-                            // boot it was meant to report.
-                            // Only a run Kaggle still holds can be warming. A run it
-                            // refused - the week's GPU hours are the usual reason -
-                            // never got a card, and calling that a boot kept the badge
-                            // amber, and the press refused, for ninety minutes.
-                            const runState = String((gpuInfo.status && gpuInfo.status.state) || '').toLowerCase();
-                            // A run Kaggle has held in its queue without a container is not
-                            // booting, and amber "starting 40m" claimed otherwise.
-                            const alive = !gpuInfo.stalled
-                                && (!runState || runState === 'queued' || runState === 'running');
-                            const pressed = Number(gpuInfo.lastStart) || 0;
-                            const ran = Date.parse(String((gpuInfo.status && gpuInfo.status.lastRunTime) || '')) || 0;
-                            const last = alive && !gpuInfo.refused ? Math.max(pressed, ran) : 0;
-                            if (last && Date.now() - last < 90 * 60000) {
-                                booting = Math.max(1, Math.round((Date.now() - last) / 60000));
-                            }
-                        }
-                    } catch (err) {}
-                }
                 // "auto": this site finds these machines by itself. Nothing has to be
                 // pressed for a machine to appear here; the page asks the pool every
                 // minute and uses whatever answers.
                 text.textContent = count
                     ? (count === 1 ? 'Pool · 1 GPU' : 'Pool · ' + count + ' GPUs') + ' · auto'
-                    : 'Pool · 0 GPUs · ' + (booting ? 'starting ' + booting + 'm' : 'idle');
+                    : 'Pool · 0 GPUs · idle';
                 // Start Kaggle stays where it is, pool empty or not: it lives in the
                 // Get the AI panel, which is where someone goes to add a card, and
                 // hiding it whenever any machine was online meant the option could
@@ -5571,16 +5535,11 @@
                 if (chip) {
                     // Green means the pool has a machine in it and is drawn green by the
                     // stylesheet; an empty pool is red, because nothing can render a song
-                    // however healthy the Worker answering this count is. The one exception
-                    // is a boot in progress: amber, because the answer is not in yet.
-                    chip.dataset.state = count ? 'live' : (booting ? 'connecting' : 'offline');
+                    // however healthy the Worker answering this count is.
+                    chip.dataset.state = count ? 'live' : 'offline';
                     chip.title = count
                         ? 'This site connects to these by itself: ' + (info.machines || []).map(m => m.url).join(', ')
-                        : booting
-                            ? 'A machine was started ' + booting + ' minute' + (booting === 1 ? '' : 's')
-                                + ' ago and has not announced itself yet. A boot loads the weights, '
-                                + 'starts the voice, then opens the tunnel last - ten to fifteen minutes is normal.'
-                            : 'No machine has joined yet. Press Start Kaggle, or run the free-GPU notebook.';
+                        : 'No machine has joined yet. Press Start Kaggle, or run the free-GPU notebook.';
                 }
             } catch (err) {
                 text.textContent = 'Pool · offline';
@@ -5609,51 +5568,22 @@
             try {
                 const answer = await fetchBounded('/api/gpu/status', { cache: 'no-store' }, 8000);
                 const info = await answer.json();
-                const lastRun = info.status && info.status.lastRunTime
-                    ? new Date(info.status.lastRunTime).toLocaleString() : 'none yet';
-                // A press Kaggle accepted but never gave a card to is not a start:
-                // say what happened instead of counting down a cooldown on it.
-                if (info.refused) {
-                    const why = String((info.status && info.status.failure) || '');
-                    box.textContent = (why
-                        ? 'Kaggle refused the run: ' + why
-                        : 'Kaggle never gave the run a GPU: ' + (info.error || 'it did not start'))
-                        + ' · nothing was started, so Start Kaggle is open again';
-                    return;
-                }
-                const started = Number(info.lastStart) || 0;
-                const cooldown = started
-                    ? Math.max(0, Math.round((started + 30 * 60000 - Date.now()) / 60000)) : 0;
                 const runState = String((info.status && info.status.state) || '').toLowerCase();
                 const hours = info.quota && typeof info.quota.hoursLeft === 'number'
                     ? ' · ' + info.quota.hoursLeft + ' of ' + info.quota.hoursTotal
                         + ' GPU hours left this week'
                     : '';
-                // A run waiting for a card is not a boot in progress. Kaggle has not
-                // given it a machine, and saying "last ran <date>" here read as though
-                // nothing had been started; the hours are printed beside it because
-                // the wait is Kaggle's capacity, not this account's allowance.
-                if (runState === 'queued' && started) {
-                    const waited = Math.max(1, Math.round((Date.now() - started) / 60000));
-                    // A queue that outlives the window is not a queue. Saying "queued 90 min"
-                    // every minute is how an idle pool looked like one about to come up.
-                    box.textContent = info.stalled
-                        ? 'Kaggle: queued ' + waited + ' min and has not allocated a GPU - nothing is '
-                            + 'starting' + hours + '. Kaggle is not allocating GPUs right now, so this is '
-                            + 'their queue rather than something to fix on the account. Pressing Start again '
-                            + 'only restarts this clock.'
-                        : 'Kaggle: account connected · queued ' + waited + ' min,'
-                            + ' no GPU assigned yet - that is Kaggle\'s queue, not the weekly hours'
-                            + hours
-                            + '. The free-GPU notebook above starts a card without waiting for it.';
-                    return;
-                }
+                const waited = Number(info.pressedMinutes);
+                // Kaggle's answer, said as it is. Nothing here guesses at a boot or a
+                // queue position: the minutes are counted from the first press, because
+                // Kaggle's own lastRunTime moves with every push and so always read as
+                // freshly queued.
                 box.textContent = 'Kaggle: '
                     + (info.configured ? 'account connected' : 'no account set on this deployment')
-                    + ' · kernel last ran ' + lastRun
-                    + (runState ? ' (' + runState + ')' : '')
-                    + hours
-                    + (cooldown ? ' · next start opens in ' + cooldown + ' min' : ' · a start is available now');
+                    + (info.failure ? ' · failed: ' + String(info.failure).slice(0, 160) : '')
+                    + (runState ? ' · ' + runState : '')
+                    + (Number.isFinite(waited) && waited > 0 ? ' ' + waited + ' min' : '')
+                    + hours;
             } catch (err) {
                 box.textContent = 'Kaggle: status unavailable ('
                     + (err && err.message ? err.message : err) + ')';

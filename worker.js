@@ -367,16 +367,6 @@ export default {
 // project's own boot - clone the repo, run the song service, open a tunnel, join
 // the pool - so what appears in the pool is this machine's model, not a stranger's.
 const GPU_SLUG = 'song-gpu-pool';
-const GPU_COOLDOWN_MS = 30 * 60 * 1000;
-// How long a run may sit before it stops counting as a boot. Kaggle queues a
-// version and allocates a card when one frees; well past this with no join the
-// usual reason is the week's GPU hours, not a slow queue.
-const GPU_BOOT_WINDOW_MS = 90 * 60 * 1000;
-// A queued version that has had no container for this long is not a boot. Kaggle
-// allocates a card within a minute or two when it is going to at all, so twelve
-// minutes means the account is not being scheduled - and a page that keeps saying
-// "starting" for it shows an idle pool as one that is about to come up.
-const GPU_QUEUE_STALL_MS = 12 * 60 * 1000;
 // Kaggle's words for "no card for you"; the weekly GPU hours are the common one.
 const GPU_QUOTA = /quota|exceed|out of gpu|gpu hours|hours? (?:are|is) (?:used|gone|spent)/i;
 
@@ -573,21 +563,6 @@ async function kaggleQuota(auth) {
   }
 }
 
-// Deleting a kernel the run never started: Kaggle counts batch GPU sessions, and a
-// version that has had no machine for hours takes a slot while never running. The
-// script is generated here on every start, so the kernel costs nothing to drop and
-// the next push recreates it. A refused delete is not fatal - the push still runs.
-async function kaggleDiscard(auth) {
-  try {
-    const answer = await fetch('https://www.kaggle.com/api/v1/kernels/delete/'
-      + encodeURIComponent(auth.handle) + '/' + GPU_SLUG,
-      { method: 'DELETE', headers: { authorization: auth.header } });
-    return answer.ok;
-  } catch (err) {
-    return false;
-  }
-}
-
 // The reason a run ended, in Kaggle's words. The status answer names the state but
 // not always the cause, and the cause is what a visitor needs, so the kernel's own
 // log is read when the failure text is empty.
@@ -613,46 +588,6 @@ function runBegan(run) {
   return Date.parse((run && run.lastRunTime) || '') || 0;
 }
 
-// A run Kaggle is still holding: queued, or running. An empty state means the
-// status call could not be read, and then the clocks are all there is to go on.
-function runAlive(run) {
-  const state = String((run && run.state) || '');
-  return !state || state === 'queued' || state === 'running';
-}
-
-// What to say about a run that never got a card, or '' when one may still come.
-// `lastStart` is this deployment's last accepted push, and it is the clock that
-// matters: Kaggle leaves lastRunTime at the last run that actually started, so a
-// press that is still queued carries a stale one - the run it names may be days
-// old, and judging the press by it hid exactly the case this is here for.
-function refusedRun(run, failure, lastStart, joined) {
-  if (!run) return '';
-  const began = runBegan(run);
-  const clock = lastStart || began;
-  if (!clock) return '';
-  // A run that reached the pool got its card. That record is written at the press,
-  // so it only counts when it is at least as new as the clock.
-  if (joined && joined + 60000 >= clock) return '';
-  // A run that began well after the press is someone else's (started on Kaggle
-  // itself) and says nothing about this press either way.
-  if (lastStart && began && began > lastStart + 5 * 60 * 1000) return '';
-  const said = failure || run.failure || '';
-  const state = run.state || '';
-  if (/complete|success|finish/.test(state)) return '';
-  if (/error|fail|cancel/.test(state)) {
-    return said || 'the run ended before a GPU was allocated';
-  }
-  // Accepted, then queued with no card. Kaggle gives a card within a minute or two
-  // when it is going to, so this is decided at twelve minutes rather than the
-  // ninety a slow boot was allowed: saying "queued" for an hour and a half was
-  // indistinguishable from saying "idle", and it kept Start Kaggle shut for the
-  // whole of it. A queued version holds nothing, so replacing it costs no card.
-  if (state === 'queued' && Date.now() - clock > GPU_QUEUE_STALL_MS) {
-    return said || 'the run stayed queued for '
-      + Math.round((Date.now() - clock) / 60000) + ' minutes and Kaggle never allocated a GPU';
-  }
-  return '';
-}
 
 async function startGpu(request, env, url) {
   const auth = kaggleAuth(env);
@@ -696,51 +631,31 @@ async function startGpu(request, env, url) {
       return null;
     }
   };
-  // The last run as Kaggle sees it, plus this deployment's own record of the press.
-  // A press whose run never got a card is refunded here: the stored start is
-  // cleared, so neither the thirty-minute cooldown nor the ninety-minute boot
-  // window is spent waiting on a GPU that is not coming.
-  const readRun = async () => {
-    const lastStart = Number(await recall('gpu:started_at') || 0);
-    const joined = Number(await recall('gpu:joined_at') || 0);
+  // What Kaggle says, and how long the first press has been waiting. No timer here
+  // decides anything: Kaggle's state is the answer, and a guess at its timing was
+  // what answered "still booting" on a run with no container, held Start shut for a
+  // queued version, and replaced a run that might have started.
+  const state = async () => {
     const run = auth ? await kaggleStatus(env, auth) : null;
     const failure = auth && run ? await kaggleFailureLine(auth, run) : '';
-    const refused = refusedRun(run, failure, lastStart, joined);
-    if (refused && lastStart) await remember('gpu:started_at', '0');
-    return { lastStart: refused ? 0 : lastStart, joined, run, failure, refused };
-  };
-  const state = async () => {
-    const seen = await readRun();
     const quota = auth ? await kaggleQuota(auth) : null;
+    const runState = String((run && run.state) || '').toLowerCase();
+    let pressed = Number(await recall('gpu:pressed_at') || 0);
+    // A run that has left the queue is finished with the press that asked for it, so
+    // the next press starts a new clock. Kaggle's own lastRunTime cannot be used for
+    // this: every push moves it, so the wait always read as freshly queued.
+    if (pressed && /running|complete|success|error|fail|cancel/.test(runState)) {
+      await remember('gpu:pressed_at', '0');
+      pressed = 0;
+    }
     const body = {
-      lastStart: seen.lastStart,
-      // The resolved reason, so a caller reads one field whether Kaggle put it in
-      // the status answer or only in the run's log.
-      status: seen.run ? Object.assign({}, seen.run, { failure: seen.failure || seen.run.failure }) : null,
       configured: Boolean(auth),
-      refused: Boolean(seen.refused),
+      status: run,
+      failure: failure || (run && run.failure) || '',
     };
     if (quota) body.quota = quota;
-    if (seen.refused) body.error = seen.refused;
-    // Judged by the run's own clock, not by this deployment's press: a version pushed
-    // to Kaggle by hand (or "Run all" in its notebook) has no press here, and the
-    // earlier rule skipped it entirely, so it stayed "queued" on the page for hours.
-    const runState = String((seen.run && seen.run.state) || '').toLowerCase();
-    const began = runBegan(seen.run);
-    if (runState === 'queued' && began) {
-      const queuedMinutes = Math.floor((Date.now() - began) / 60000);
-      body.queuedMinutes = queuedMinutes;
-      if (queuedMinutes >= GPU_QUEUE_STALL_MS / 60000) {
-        body.stalled = true;
-        if (!body.error) {
-          body.error = 'Kaggle has held this run in its queue for ' + queuedMinutes
-            + ' minutes without starting it: no container, no log, no GPU time used. Kaggle is not '
-            + 'allocating GPUs right now - the account still has GPU hours, so this is their queue, '
-            + 'not a setting to fix. Leaving the version alone is what lets it start when a machine '
-            + 'frees; pushing again restarts this clock.';
-        }
-      }
-    }
+    const began = pressed || runBegan(run);
+    if (began) body.pressedMinutes = Math.floor((Date.now() - began) / 60000);
     return body;
   };
 
@@ -756,108 +671,26 @@ async function startGpu(request, env, url) {
     }, 501);
   }
 
-  // Read once and used by the cooldown and the boot window below: a press whose
-  // run never got a card is refunded, so neither clock is spent on it.
-  const seen = await readRun();
-  // A queued version is only worth protecting for as long as it might still start. A
-  // press inside that window leaves it alone and says how long is left; past it the
-  // version is stale, and a press replaces it. Refusing on it forever was the one state
-  // with no way out: Start did nothing, said nothing useful, and never changed anything.
-  const heldBegan = runBegan(seen.run);
-  const heldFor = heldBegan ? Date.now() - heldBegan : 0;
-  const runStateNow = String((seen.run && seen.run.state) || '').toLowerCase();
-  const queuedStale = runStateNow === 'queued' && heldFor > GPU_QUEUE_STALL_MS;
-  if (runStateNow === 'queued' && heldFor && !queuedStale) {
-    const left = Math.max(1, Math.ceil((GPU_QUEUE_STALL_MS - heldFor) / 1000));
+  // The one guard that earns its keep: while a run of this kernel is running, Kaggle
+  // attaches a push to that live session instead of starting a new one, which is how one
+  // press produced two cards and cancelled a boot. Kaggle's own state is what says so -
+  // the pool list cannot: this machine's card is in the same list and is always there.
+  // Every other guess at Kaggle's timing was removed - a cooldown, a boot window, a
+  // stall timer and a delete-and-replace could not give a run a card, and each could
+  // only hold Start shut or churn versions that never ran.
+  const current = await kaggleStatus(env, auth);
+  if (String((current && current.state) || '').toLowerCase() === 'running') {
     return json({
       configured: true,
       started: false,
-      queued: true,
-      retryInSeconds: left,
-      queuedMinutes: Math.round(heldFor / 60000),
-      error: 'Kaggle has held this version in its queue for ' + Math.round(heldFor / 60000)
-        + ' minutes and may still start it. A press within ' + Math.round(left / 60)
-        + ' more minutes leaves it alone; after that a press replaces it with a fresh version, so '
-        + 'this never stays stuck on a version Kaggle will not run.',
-    }, 429);
+      status: current,
+      error: 'A run of this kernel is already running, so a push would replace that session '
+        + 'rather than start another one. Nothing was pushed.',
+    }, 409);
   }
-  const last = seen.lastStart;
-  const waited = Date.now() - last;
-  // The cooldown spaces out presses at a version that might still start. It does not
-  // apply to a version Kaggle has stopped running: waiting there buys nothing, and a
-  // press that answers "try again in fifteen minutes" for a dead queue is the same
-  // dead end in a different shape.
-  if (last && waited < GPU_COOLDOWN_MS && !queuedStale) {
-    return json({
-      configured: true,
-      started: false,
-      retryInSeconds: Math.ceil((GPU_COOLDOWN_MS - waited) / 1000),
-      // This clock marks a *request* Kaggle accepted, not a machine that is running:
-      // Kaggle queues a pushed version and starts it when it frees a T4, which can be
-      // minutes later or not at all. Saying "a GPU was started" made a queued run look
-      // like a running one.
-      error: 'A GPU run was requested ' + Math.round(waited / 60000) + ' minutes ago; Kaggle starts '
-        + 'a queued version when it frees a card. Kaggle gives a limited number of GPU hours '
-        + 'a week, so this waits ' + Math.round(GPU_COOLDOWN_MS / 60000)
-        + ' minutes between requests.',
-    }, 429);
-  }
-
-  // A push does not add a run beside the old one: Kaggle attaches the new version to the
-  // session the kernel already has, so pressing Start Kaggle during a boot is what
-  // cancels that boot. A boot is a run Kaggle is still holding - queued or running -
-  // and the pool is asked first, because a machine that is serving is not.
-  const living = await readPool(env);
-  // The guard can only speak if its join time can be stored. With KV refusing writes
-  // (its daily allowance gone) every run looks like a boot that never joined, and a
-  // press was refused for the whole ninety minutes on nothing: a run that died at
-  // minute two was treated as a boot in progress. So the window is enforced only when
-  // a write actually lands; otherwise the push is allowed and the answer says the
-  // guard was off.
-  let guard = 'enforced';
-  if (living.length) {
-    // A machine is serving: this run got as far as the pool, which is the difference
-    // between a boot still running and a run that ended. Recorded so that a press after
-    // it dies is allowed instead of waiting out the whole window.
-    if (!(await remember('gpu:joined_at', String(Date.now())))) guard = 'off (KV refused a write)';
-  } else {
-    const since = Math.max(last, runBegan(seen.run));
-    const storable = await remember('gpu:guard_at', String(Date.now()));
-    if (!storable) guard = 'off (KV refused a write)';
-    // Only a run Kaggle still holds can be booting: a failed, finished, or
-    // never-allocated one is replaced by a new push at no cost, and waiting out the
-    // window on it is what locked Start Kaggle for ninety minutes on nothing.
-    // Only a state Kaggle actually reported can be a boot in progress. An empty state
-    // means the status call failed, and runAlive() treats that as alive, so a press made
-    // while a version was queued answered this 90-minute message instead of the
-    // countdown - the same dead end in the oldest shape.
-    const alive = Boolean(seen.run && seen.run.state)
-      && runAlive(seen.run) && !seen.refused && !queuedStale;
-    // Joined and gone: the run ended, so the start is allowed even inside the window.
-    if (storable && since && alive && Date.now() - since < GPU_BOOT_WINDOW_MS && !(seen.joined >= since)) {
-      const booted = Math.round((Date.now() - since) / 60000);
-      return json({
-        configured: true,
-        started: false,
-        booting: true,
-        retryInSeconds: Math.ceil((GPU_BOOT_WINDOW_MS - (Date.now() - since)) / 1000),
-        guard,
-        error: 'The GPU run started ' + booted + ' minutes ago and has not joined the pool yet, so it '
-          + 'is still booting. Pushing a new version would replace that session and cancel it, so '
-          + 'this refuses until ' + Math.round(GPU_BOOT_WINDOW_MS / 60000) + ' minutes have passed since '
-          + 'the run began - start one then if it never joined.',
-      }, 429);
-    }
-  }
-
-  // A run that was accepted and never got a card is stale, and it holds one of
-  // Kaggle's two batch GPU session slots until it ends or is deleted. Clearing it
-  // here is what keeps a press from queueing behind a session that never starts.
-  let discarded = false;
-  if (seen.refused || queuedStale) {
-    discarded = await kaggleDiscard(auth);
-    if (discarded) await remember('gpu:started_at', '0');
-  }
+  // The first press, not this one: a press that replaces a version Kaggle never
+  // started keeps the original clock, so the page can say how long it has waited.
+  const firstPress = Number(await recall('gpu:pressed_at') || 0) || Date.now();
 
   const body = {
     slug: auth.handle + '/' + GPU_SLUG,
@@ -911,17 +744,17 @@ async function startGpu(request, env, url) {
     return json({ configured: true, started: false, error: 'Could not reach Kaggle: ' + (err && err.message) }, 502);
   }
 
-  await remember('gpu:started_at', String(Date.now()));
+  await remember('gpu:pressed_at', String(firstPress));
+  // Kaggle's answer, read once more after the push, so the page reports what Kaggle
+  // says about this version rather than what this Worker assumed.
+  const run = await kaggleStatus(env, auth);
   return json({
     configured: true,
-    started: Boolean(pushed),
-    guard,
-    discarded,
-    // Set when the press replaced a version Kaggle had stopped running rather than
-    // adding another one beside it.
-    replaced: queuedStale ? Math.round(heldFor / 60000) : undefined,
-    note: 'The GPU boots, runs the song service, opens a tunnel and joins the pool. It shows up here '
-      + 'when it reports the model loaded, which takes a few minutes on a fresh machine.',
+    started: true,
+    status: run,
+    pressedMinutes: Math.floor((Date.now() - firstPress) / 60000),
+    note: 'The version was pushed. Kaggle starts it when it allocates a card, and this page reports '
+      + 'the state Kaggle gives - queued, running or failed - rather than a timer of its own.',
     said,
   });
 }

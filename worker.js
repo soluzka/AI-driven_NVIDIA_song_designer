@@ -688,7 +688,10 @@ async function startGpu(request, env, url) {
   // the press could never start the boot - so the push below is what a press does then.
   const held = await readRun();
   const heldState = String((held.run && held.run.state) || '').trim();
-  const busy = heldState === 'queued' || heldState === 'running';
+  // ?force=1 pushes anyway: a queued run that never gets a card is exactly when
+  // another version has to be tried, and the reuse below would otherwise refuse.
+  const force = url.searchParams.get('force') === '1';
+  const busy = !force && (heldState === 'queued' || heldState === 'running');
   if (busy) {
     return json({
       configured: true,

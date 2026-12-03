@@ -78,7 +78,29 @@ const SONG_ROUTES = [
 const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
 const MAX_CLIP_BYTES = 8 * 1024 * 1024;
 
+// --- the press, on a clock ---------------------------------------------------
+// A version Kaggle holds in its queue without a card does not clear itself, and
+// pressing Start by hand means waiting out the cooldown first - which is the whole
+// of the wait. This presses through the same POST route on Cloudflare's schedule
+// instead. The cooldown and the boot window in that route decide whether a press
+// happens, so a run that is booting, or that served a card a moment ago, is left
+// alone and the answer says so.
+const SCHEDULED_START = 'https://browser.bpiersing.workers.dev/api/gpu/start';
+
 export default {
+  async scheduled(controller, env, ctx) {
+    let said = '';
+    let status = 0;
+    try {
+      const answer = await this.fetch(new Request(SCHEDULED_START, { method: 'POST' }), env, ctx);
+      status = answer.status;
+      said = JSON.stringify(await answer.json()).slice(0, 240);
+    } catch (err) {
+      said = String((err && err.message) || err);
+    }
+    console.log('[gpu] scheduled press', status, said);
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 

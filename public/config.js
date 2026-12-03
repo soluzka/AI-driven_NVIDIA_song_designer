@@ -11,12 +11,13 @@
 //   window.ADS_CLIENT = 'ca-pub-1234567890123456';   // your AdSense publisher id
 //   window.ADS_UNITS = ['1234567890'];               // its 10-digit display unit
 // or  window.ADS_PATH = '/1234567/my_unit';         // your Ad Manager unit path
-// or  window.ADS_TAG = 'https://network.example/tag';  // a network's own tag
+// or  window.ADS_TAG = 'https://network.example/tag';  // a network's own tag frame
+// or  window.ADS_SCRIPT = 'https://network.example/tag.js';  // its own script tag
 window.ADS_CLIENT = '';
 window.ADS_UNITS = [];
 window.ADS_PATH = '';
 window.ADS_TAG = '';
-
+window.ADS_SCRIPT = '';
 // Where the song service lives, when not on this origin.
 //
 // Same reasoning as above: song_service/app.py runs ACE-Step and the lyric model

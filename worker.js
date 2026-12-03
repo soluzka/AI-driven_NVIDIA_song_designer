@@ -795,7 +795,10 @@ async function startGpu(request, env, url) {
     kernelType: 'script',
     isPrivate: true,
     enableGpu: true,
-    machineShape: 'NvidiaTeslaT4',
+    // NvidiaL4, not NvidiaTeslaT4: Kaggle's T4 id means "GPU T4 x2", two cards per
+    // session, and that pair is what sits in its queue for hours. L4 is one card with
+    // 24 GB (better than a T4 for this model) and is a separate allocation.
+    machineShape: String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaL4').trim(),
     enableInternet: true,
     // The datasets are what make an offline run possible at all.
     datasetDataSources: [

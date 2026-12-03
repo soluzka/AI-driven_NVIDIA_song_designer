@@ -8126,8 +8126,19 @@ setTimeout(step,400);
             if (tabCount) tabCount.textContent = number + ' of ' + total;
             renderRemixShell();
         }
+        // Only a row the index actually classified can be called remix relevant:
+        // cycling through rows it did not classified is what kept saying "none
+        // stored" for a video that has no category anywhere on the page.
+        function hasStoredGenre(video) {
+            const stored = video && (video.genre || video.g);
+            if (!stored) return false;
+            if (typeof stored === 'string') return Boolean(stored.trim());
+            const label = stored.genre || stored.n;
+            return Boolean(label && String(label).trim());
+        }
         function startRemixCards() {
-            const results = Array.isArray(window._lastResults) ? window._lastResults : [];
+            const results = (Array.isArray(window._lastResults) ? window._lastResults : [])
+                .filter(hasStoredGenre);
             stopRemixCards();
             if (!results.length) return;
             remixIndex = 0;

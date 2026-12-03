@@ -1485,7 +1485,7 @@ setTimeout(step,400);
         <a href="samples/LICENSE-FluidR3_GM.txt" target="_blank" rel="noopener noreferrer">licence and credits</a>
     </footer>
 
-    <script src="config.js"></script>
+    <script src="config.js?v=20261203-2315"></script>
     <!-- Vendored (Socket.IO 4.7.5) instead of a CDN link: the page then has no
          third-party script to fetch at runtime, and works on any host. -->
     <script src="vendor/socket.io.min.js"></script>
@@ -8059,8 +8059,21 @@ setTimeout(step,400);
             window.googletag.cmd.push(() => {
                 try {
                     if (!gptEnabled) {
-                        window.googletag.pubads().enableSingleRequest();
+                        // Not single-request mode: one slot per display, so every
+                        // open asks for its own ad instead of reusing the first.
                         window.googletag.pubads().setCentering(true);
+                        window.googletag.pubads().addEventListener('slotRenderEnded', (event) => {
+                            // A request that comes back with no ad must not leave the
+                            // empty 300x250 holder behind: that blank box was the ad
+                            // "showing" nothing after a close and an open.
+                            if (!event.isEmpty) return;
+                            const own = document.getElementById(event.slot.getSlotElementId());
+                            if (own) own.remove();
+                            const body = document.getElementById('adSlotBody');
+                            if (body && !body.querySelector('iframe')) {
+                                body.innerHTML = '<div class="ad-note">No ad was available for this space.</div>';
+                            }
+                        });
                         window.googletag.enableServices();
                         gptEnabled = true;
                     }
@@ -8095,14 +8108,22 @@ setTimeout(step,400);
             if (again) again.hidden = !adClosedNow;
             if (close) close.hidden = adClosedNow;
             if (adClosedNow) {
+                // Closed means the request is thrown away with it: the next show
+                // builds a new holder, which is a new request and a new ad.
                 body.innerHTML = '<div class="ad-note">The ad is closed. Show it again from here.</div>';
                 return;
             }
-            const client = String(window.ADS_CLIENT || '').trim();
-            const units = Array.isArray(window.ADS_UNITS) ? window.ADS_UNITS : [];
-            const path = String(window.ADS_PATH || '').trim();
-            const tag = String(window.ADS_TAG || '').trim();
-            const script = String(window.ADS_SCRIPT || '').trim();
+            // From this browser only, never from a file: a cached config.js kept
+            // putting the demo path back and painting Google's test creative, so
+            // nothing a file can hold decides what fills this box.
+            const value = (key) => {
+                try { return String(localStorage.getItem(key) || '').trim(); } catch (err) { return ''; }
+            };
+            const client = value('adsClient');
+            const units = value('adsUnits').split(',').map((unit) => unit.trim()).filter(Boolean);
+            const path = value('adsPath');
+            const tag = value('adsTag');
+            const script = value('adsScript');
             if (/^https:\/\//i.test(tag)) {
                 const frame = document.createElement('iframe');
                 frame.src = tag;

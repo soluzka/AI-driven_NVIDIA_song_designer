@@ -739,6 +739,30 @@
             color: var(--accent); text-decoration: underline; cursor: pointer;
         }
         .cookie-settings { position: fixed; left: 16px; bottom: 12px; z-index: 55; }
+        /* An ad area in the page: the creative sits in this box, which stays here
+           when the ad is closed so the bar can bring it back. */
+        .ad-slot {
+            position: relative; margin: 22px auto 8px;
+            width: min(334px, calc(100% - 32px)); padding: 12px 14px 14px;
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+            font-size: 12px; color: var(--text-dim); text-align: center;
+        }
+        .ad-slot-label {
+            font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+            color: var(--text-dim); opacity: 0.8;
+        }
+        .ad-slot-body { margin-top: 6px; line-height: 1.45; }
+        .ad-slot-close {
+            position: absolute; top: 4px; right: 6px; background: none; border: none;
+            color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer;
+        }
+        .ad-slot-show {
+            margin-top: 8px; padding: 7px 14px; border-radius: 999px;
+            border: 1px solid var(--border); background: var(--surface); color: var(--text);
+            font-size: 12px; font-weight: 600; cursor: pointer;
+        }
+        .ad-note { padding: 8px 2px 4px; line-height: 1.45; color: var(--text-dim); }
         /* The cookie notice is the page's own: it stores one choice in this browser. */
         .cookie-banner {
             position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
@@ -1164,6 +1188,16 @@
         <div class="ai-status" id="aiStatus"></div>
         <div class="voice-transcript" id="voiceTranscript"></div>
     </div>
+
+    <!-- An ad area in the page. Closing it hides the creative for now, not for
+         good: the bar inside brings it straight back, and a reload does too. -->
+    <aside class="ad-slot" id="adSlot" aria-label="Advertisement">
+        <button class="ad-slot-close" type="button" onclick="hideAdSlot()"
+                title="Hide this ad">&times;</button>
+        <div class="ad-slot-label">Ad</div>
+        <div class="ad-slot-body" id="adSlotBody"></div>
+        <button class="ad-slot-show" id="adSlotShow" type="button" onclick="showAdSlot()" hidden>Show the ad</button>
+    </aside>
 
     <!-- Voice fit: one phrase in, the same phrase in the key and tone of the song -->
     <div class="fit-panel" id="fitPanel" hidden>
@@ -7970,6 +8004,147 @@ setTimeout(step,400);
             const banner = document.getElementById('cookieBanner');
             if (banner) banner.hidden = !firstVisit;
         })();
+
+        // The ad area and its placement. Closing it is not a switch that stays
+        // off: it holds for this page only, the bar brings the creative back, and
+        // a reload starts with it open again.
+        let adClosedNow = false;
+        let adSenseRequested = false;
+        let gptRequested = false;
+        let gptEnabled = false;
+        let gptCount = 0;
+
+        function loadAdSense(client) {
+            if (adSenseRequested) return;
+            adSenseRequested = true;
+            try {
+                const script = document.createElement('script');
+                script.async = true;
+                script.crossOrigin = 'anonymous';
+                script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client='
+                    + encodeURIComponent(client);
+                document.head.appendChild(script);
+            } catch (err) { adSenseRequested = false; }
+        }
+
+        function loadGpt() {
+            if (gptRequested) return;
+            gptRequested = true;
+            window.googletag = window.googletag || { cmd: [] };
+            try {
+                const script = document.createElement('script');
+                script.async = true;
+                script.crossOrigin = 'anonymous';
+                script.src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
+                document.head.appendChild(script);
+            } catch (err) { gptRequested = false; }
+        }
+
+        function renderGptUnit(body, path) {
+            const id = 'adGpt' + (++gptCount);
+            const holder = document.createElement('div');
+            holder.id = id;
+            holder.style.minHeight = '250px';
+            holder.style.width = '300px';
+            holder.style.margin = '0 auto';
+            body.appendChild(holder);
+            loadGpt();
+            window.googletag.cmd.push(() => {
+                try {
+                    if (!gptEnabled) {
+                        window.googletag.pubads().enableSingleRequest();
+                        window.googletag.pubads().setCentering(true);
+                        window.googletag.enableServices();
+                        gptEnabled = true;
+                    }
+                    window.googletag.defineSlot(path, [[300, 250]], id)
+                        .addService(window.googletag.pubads());
+                    window.googletag.display(id);
+                } catch (err) {}
+            });
+        }
+
+        function hideAdSlot() {
+            adClosedNow = true;
+            renderAdSlot();
+        }
+
+        function showAdSlot() {
+            adClosedNow = false;
+            renderAdSlot();
+        }
+
+        // A real placement, in this order: a network's own tag frame or script,
+        // the publisher's AdSense units, or an ad unit path. The configured path
+        // is Google's documented test unit, so a real ad fills the box before any
+        // account exists; it is not attributed to this site.
+        function renderAdSlot() {
+            const slot = document.getElementById('adSlot');
+            const body = document.getElementById('adSlotBody');
+            const again = document.getElementById('adSlotShow');
+            const close = slot && slot.querySelector('.ad-slot-close');
+            if (!slot || !body) return;
+            body.innerHTML = '';
+            if (again) again.hidden = !adClosedNow;
+            if (close) close.hidden = adClosedNow;
+            if (adClosedNow) {
+                body.innerHTML = '<div class="ad-note">The ad is closed. Show it again from here.</div>';
+                return;
+            }
+            const client = String(window.ADS_CLIENT || '').trim();
+            const units = Array.isArray(window.ADS_UNITS) ? window.ADS_UNITS : [];
+            const path = String(window.ADS_PATH || '').trim();
+            const tag = String(window.ADS_TAG || '').trim();
+            const script = String(window.ADS_SCRIPT || '').trim();
+            if (/^https:\/\//i.test(tag)) {
+                const frame = document.createElement('iframe');
+                frame.src = tag;
+                frame.title = 'Advertisement';
+                frame.style.display = 'block';
+                frame.style.width = '300px';
+                frame.style.height = '250px';
+                frame.style.margin = '0 auto';
+                frame.style.border = '0';
+                body.appendChild(frame);
+                return;
+            }
+            if (/^https:\/\//i.test(script)) {
+                const net = document.createElement('script');
+                net.async = true;
+                net.src = script;
+                document.head.appendChild(net);
+                return;
+            }
+            if (client && units.length) {
+                units.forEach((unit) => {
+                    const ins = document.createElement('ins');
+                    ins.className = 'adsbygoogle';
+                    ins.style.display = 'block';
+                    ins.style.width = '100%';
+                    ins.style.minHeight = '200px';
+                    ins.setAttribute('data-ad-client', client);
+                    ins.setAttribute('data-ad-slot', String(unit).trim());
+                    ins.setAttribute('data-ad-format', 'auto');
+                    body.appendChild(ins);
+                    loadAdSense(client);
+                    try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (err) {}
+                });
+                return;
+            }
+            if (path) {
+                renderGptUnit(body, path);
+                return;
+            }
+            body.innerHTML = '<div class="ad-note">No ad network is connected yet.</div>';
+        }
+
+        // The box is further down the page than this script, so the first paint
+        // waits for the document.
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', renderAdSlot);
+        } else {
+            renderAdSlot();
+        }
 
         function openPlayer(url, title, desc, thumbnail) {
             recordClick(url, title);

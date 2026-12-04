@@ -366,9 +366,19 @@ say('ACE_REPO for the services:', ace)
 say('PYTHONPATH for the services:', os.environ['PYTHONPATH'])
 
 # --- the weights ------------------------------------------------------------
-weights_mount = (await_mount('song-gpu-weights')
-                 or os.path.join('/kaggle/input', 'song-gpu-weights'))
-weights = mount('ACE-Step-v1-3.5B')
+# Session options -> Persistence -> Files keeps /kaggle/working between sessions,
+# and the checkpoint below is what puts the model in it. Once a session has made
+# that copy, the next one starts from it: the dataset add is then only watchdog
+# work, not the way the model arrives. Without persistence the directory is gone
+# and the mounted tree is used, exactly as before.
+persisted = os.path.join(WORK, 'models', 'ACE-Step-v1-3.5B')
+weights = persisted if os.path.isdir(persisted) else mount('ACE-Step-v1-3.5B')
+if os.path.isdir(persisted):
+    say('weights: using the persisted copy at', persisted, flush=True)
+weights_mount = ''
+if not weights:
+    weights_mount = (await_mount('song-gpu-weights')
+                     or os.path.join('/kaggle/input', 'song-gpu-weights'))
 # A mounted dataset is still being filled while the notebook starts: Kaggle adds it
 # to the session, and a press that runs this boot can land before that add has
 # finished. The tree then exists with the model folder still missing, and the

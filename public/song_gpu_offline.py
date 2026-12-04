@@ -747,12 +747,21 @@ if cache and os.path.isdir(cache):
     shutil.rmtree(cache, ignore_errors=True)
     say('dropped the Hugging Face cache now the model is in place')
 lyrics = mount('Qwen2.5-1.5B-Instruct')
+if not lyrics:
+    # The code dataset is uploaded as zips, so unzip_all above already lifted the
+    # lyricist into PACKED - but mount() only walks /kaggle/input, so it reported
+    # nothing and the boot left SONG_LYRICS_MODEL unset. lyrics.py then fell back to
+    # the Hub id, and a fit on a kernel without huggingface.co answered "couldn't
+    # connect to 'https://huggingface.co' to load the files".
+    candidate = os.path.join(PACKED, 'Qwen2.5-1.5B-Instruct')
+    lyrics = candidate if os.path.isdir(candidate) else ''
 if lyrics:
     # transformers reads this directory instead of reaching for the hub.
     os.environ['SONG_LYRICS_MODEL'] = lyrics
     os.environ['HF_HOME'] = os.path.join(scratch_dir(2), 'hf')
     os.environ['TRANSFORMERS_OFFLINE'] = '1'
     os.environ['HF_HUB_OFFLINE'] = '1'
+say('lyricist:', lyrics or 'not mounted, so writing the lyrics would reach for the hub')
 say('weights:', weights)
 
 # --- the service ------------------------------------------------------------

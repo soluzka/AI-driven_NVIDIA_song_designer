@@ -907,10 +907,22 @@ os.environ.update(SONG_PORT=str(PORT), SONG_HOST='0.0.0.0', SONG_WARM='1')
 carried_key = (os.environ.get('SONG_DEVICE_KEY') or '').strip()
 if carried_key:
     os.environ['DEVICE_KEY'] = carried_key
-
-
-# The key is not published anywhere from here any more: the site keeps it in a Worker
-# secret that answers no HTTP request, and every cell it pushes carries it.
+else:
+    # This machine's own key, handed on explicitly. A service started from an installed
+    # copy otherwise reads whichever key file sits beside that copy, and then one
+    # deployment refuses the browser another one is paired with: the PC's own tunnel, a
+    # Kaggle cell pushed with the site's secret, and a Colab run with SONG_DEVICE_KEY all
+    # have to answer to the same key.
+    try:
+        with open(os.path.join(REPO, 'build', 'device_key'), encoding='utf-8') as handle:
+            carried_key = handle.read().strip()
+    except OSError:
+        carried_key = ''
+    if carried_key:
+        os.environ['DEVICE_KEY'] = carried_key
+say('device key:', ('this machine\'s build/device_key, handed to the service' if carried_key
+                    else 'none here, so the service makes its own and a paired browser'),
+    '' if carried_key else 'will be refused until SONG_DEVICE_KEY or build/device_key is set')
 
 
 song_log = os.path.join(WORK, 'song.log')

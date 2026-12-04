@@ -411,9 +411,37 @@ say('PYTHONPATH for the services:', os.environ['PYTHONPATH'])
 # work, not the way the model arrives. Without persistence the directory is gone
 # and the mounted tree is used, exactly as before.
 persisted = os.path.join(WORK, 'models', 'ACE-Step-v1-3.5B')
-weights = persisted if os.path.isdir(persisted) else mount('ACE-Step-v1-3.5B')
-if os.path.isdir(persisted):
+# A copy that was cut off - a session stopped, a disk filled - leaves a directory that
+# looks exactly like a whole one, and serving from it is stale, half a model. The marker
+# is written only after copytree returns, and it records how many files that copy had: a
+# tree with fewer files than the marker is a partial copy and is not used.
+persisted_marker = os.path.join(WORK, 'models', '.copied.json')
+
+
+def persisted_is_whole():
+    """True only for a copy this boot finished writing."""
+    try:
+        with open(persisted_marker, encoding='utf-8') as handle:
+            marker = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    recorded = int(marker.get('files') or 0)
+    if recorded <= 0 or not os.path.isdir(persisted):
+        return False
+    found = 0
+    for _folder, _dirs, names in os.walk(persisted):
+        found += len(names)
+    return found >= recorded
+
+
+if persisted_is_whole():
+    weights = persisted
     say('weights: using the persisted copy at', persisted, flush=True)
+elif os.path.isdir(persisted):
+    say('weights: %s is not a finished copy, so the mounted tree is used' % persisted)
+    weights = mount('ACE-Step-v1-3.5B')
+else:
+    weights = mount('ACE-Step-v1-3.5B')
 weights_mount = ''
 if not weights:
     weights_mount = (await_mount('song-gpu-weights')
@@ -470,8 +498,14 @@ if weights and not os.path.isdir(persisted) and not weights.startswith(WORK):
         stage('copy', 'started into %s (%.1f GB free)' % (persisted, room))
         try:
             shutil.copytree(weights, persisted)
-            say('the model is copied:', persisted, flush=True)
-            stage('copy', 'done: %s' % persisted)
+            copies = 0
+            for _folder, _dirs, names in os.walk(persisted):
+                copies += len(names)
+            with open(persisted_marker, 'w', encoding='utf-8') as handle:
+                json.dump({'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                           'source': weights, 'files': copies}, handle)
+            say('the model is copied:', persisted, '(%d files)' % copies, flush=True)
+            stage('copy', 'done: %s (%d files)' % (persisted, copies))
         except (OSError, shutil.Error) as exc:
             say('the copy did not finish:', exc, flush=True)
             stage('copy', 'failed: %s' % exc)

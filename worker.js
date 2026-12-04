@@ -813,10 +813,15 @@ async function startGpu(request, env, url) {
     try {
       if (request.method === 'GET') return json({ stored: Boolean(await cellDeviceKey()) });
       if (request.method !== 'POST') return json({ error: 'POST or GET only' }, 405);
-      // Only this site may publish it: a stranger's page would need the Origin it cannot
-      // set, and the header has to match the body, so a guessed key writes nothing.
-      if (String(request.headers.get('origin') || '') !== url.origin) {
-        return json({ error: 'publish the key from the site itself' }, 403);
+      // Two callers may publish it, and only these: this site's own page, and a machine
+      // holding the join key - which is the machine that owns the key, since a browser
+      // keeps whatever it was paired with once and can be carrying a stale one. The
+      // header has to match the body either way, so a guessed key writes nothing.
+      const fromSite = String(request.headers.get('origin') || '') === url.origin;
+      const joined = String(request.headers.get('x-join-key') || '');
+      const fromOwner = Boolean(joined) && joined === poolJoinKey(env);
+      if (!fromSite && !fromOwner) {
+        return json({ error: 'publish the key from the site, or with the join key' }, 403);
       }
       let body = null;
       try { body = await request.json(); } catch (err) { body = null; }

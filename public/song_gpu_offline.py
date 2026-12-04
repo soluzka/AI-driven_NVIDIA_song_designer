@@ -907,6 +907,48 @@ os.environ.update(SONG_PORT=str(PORT), SONG_HOST='0.0.0.0', SONG_WARM='1')
 carried_key = (os.environ.get('SONG_DEVICE_KEY') or '').strip()
 if carried_key:
     os.environ['DEVICE_KEY'] = carried_key
+
+
+def publish_device_key(key):
+    """Tell the site the key this machine serves, so a card can carry the same one.
+
+    The browser used to publish it, and a browser keeps whatever key it was paired with
+    once - so a stale one was written in, every card was then told to use it, and the
+    machine that owns the key was the one being refused. This only runs where the key
+    file is, which is the machine that owns it, and the join key is what lets it in.
+    """
+    site = (os.environ.get('SONG_SITE_URL')
+            or 'https://browser.bpiersing.workers.dev').strip().rstrip('/')
+    if not key or not join_key or not site:
+        return False
+    try:
+        request = urllib.request.Request(
+            site + '/api/gpu/device-key', data=json.dumps({'key': key}).encode(),
+            headers={'content-type': 'application/json', 'user-agent': BOOT_UA,
+                     'x-join-key': join_key, 'x-device-key': key})
+        with urllib.request.urlopen(request, timeout=20) as answer:
+            took = json.loads(answer.read(400) or b'{}')
+        return bool(took.get('ok'))
+    except Exception as exc:
+        say('could not publish the device key to the site:', exc)
+        return False
+
+
+if not carried_key:
+    # A card has no build/ directory; this machine does, so it is the one that says what
+    # the key is. Sending it here is what stops a cell pushed from the page using a key
+    # that only some old browser remembers.
+    try:
+        with open(os.path.join(REPO, 'build', 'device_key'), encoding='utf-8') as handle:
+            owned = handle.read().strip()
+    except OSError:
+        owned = ''
+    if owned:
+        took = publish_device_key(owned)
+        say('device key: published this machine\'s key, so a pushed card carries it'
+            if took else
+            'device key: the site did not take this machine\'s key, so a pushed card will',
+            '' if took else 'make its own and refuse this machine\'s browser')
 say('device key:', 'the PC key from the cell, so a paired browser works here'
     if carried_key else 'made on this card, so a paired browser will be refused')
 

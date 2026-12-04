@@ -8743,7 +8743,10 @@ setTimeout(step,400);
                 }).catch(function () {});
             } catch (err) {}
         }
-        publishDeviceKey(deviceKey());
+        // Only a key read from the machine that serves it is published here. A browser
+        // keeps the key it was paired with once, so publishing whatever it remembers is
+        // how a stale key got written into every card and the machine that owns the key
+        // ended up being the one refused.
 
         // The PC's own browser is the paired device: the key is on the loopback port next
         // door. Nothing read it until Pair device was pressed, so a PC browser that had
@@ -8832,7 +8835,6 @@ setTimeout(step,400);
                 + 'On the PC: open the site there, press “Pair device” in the top bar, and copy the key.');
             if (!typed || !typed.trim()) return;
             try { localStorage.setItem('deviceKey', typed.trim()); } catch (err) {}
-            publishDeviceKey(typed.trim());
             if (window.showToast) {
                 showToast('success', 'Device authorised', 'Playback and downloads now work on this device.');
             }

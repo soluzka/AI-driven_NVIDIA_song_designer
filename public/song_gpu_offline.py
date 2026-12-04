@@ -441,18 +441,35 @@ def keep_lease():
             say('lease: renewing again in', LEASE_RENEW_S, 'seconds', flush=True)
 
 
-def claim_lease():
-    other = read_state('gpu:lease') or {}
-    if (isinstance(other, dict) and other.get('id') and other.get('id') != LEASE_ID
-            and float(other.get('expires') or 0) > time.time() * 1000):
-        say('another card is serving this pool:', other.get('url') or other.get('id'),
-            '- this run stands down', flush=True)
-        stage('lease', 'stood down: %s owns the card' % other.get('id'))
-        raise SystemExit(0)
-    if write_lease():
-        say('lease:', LEASE_ID, 'claimed; renewed every', LEASE_RENEW_S,
-            'seconds for', LEASE_TTL_S, 'seconds at a time', flush=True)
-    threading.Thread(target=keep_lease, name='keep-lease', daemon=True).start()
+def stand_down(holder=''):
+    say('lease: another card holds it' + (': %s' % holder if holder else ''),
+        '- this run stands down', flush=True)
+    stage('lease', 'stood down: %s owns the card' % (holder or 'another run'))
+    raise SystemExit(0)
+
+
+def claim_lease(attempts=3):
+    for _attempt in range(attempts):
+        other = read_state('gpu:lease') or {}
+        if (isinstance(other, dict) and other.get('id') and other.get('id') != LEASE_ID
+                and float(other.get('expires') or 0) > time.time() * 1000):
+            say('another card is serving this pool:', other.get('url') or other.get('id'),
+                '- this run stands down', flush=True)
+            stage('lease', 'stood down: %s owns the card' % other.get('id'))
+            raise SystemExit(0)
+        if write_lease():
+            say('lease:', LEASE_ID, 'claimed; renewed every', LEASE_RENEW_S,
+                'seconds for', LEASE_TTL_S, 'seconds at a time', flush=True)
+            threading.Thread(target=keep_lease, name='keep-lease', daemon=True).start()
+            return
+        # The write was refused with 409: between the read above and this write another
+        # run took the lease, so the pool will not let this one have it. Booting anyway
+        # left two cards serving and the site pressing whichever the lease named, so a
+        # claim that is not granted now ends the run - after a retry, in case the lease
+        # lapsed on its own between the read and the write.
+        time.sleep(2)
+    held = read_state('gpu:lease') or {}
+    stand_down(held.get('id') if isinstance(held, dict) else '')
 
 
 claim_lease()

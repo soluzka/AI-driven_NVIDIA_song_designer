@@ -811,7 +811,15 @@ async function startGpu(request, env, url) {
   // outside itself, so a paired browser was refused every song that card served.
   if (url.pathname === '/api/gpu/device-key') {
     try {
-      if (request.method === 'GET') return json({ stored: Boolean(await cellDeviceKey()) });
+      if (request.method === 'GET') {
+        const kept = await cellDeviceKey();
+        // The key itself is handed only to a caller holding the join key, which is how a
+        // notebook that was never given one adopts it: Kaggle is told by the cell, Colab
+        // asks here. A browser or a stranger gets the boolean and nothing else.
+        const asked = String(request.headers.get('x-join-key') || '');
+        if (kept && asked && asked === poolJoinKey(env)) return json({ key: kept });
+        return json({ stored: Boolean(kept) });
+      }
       if (request.method !== 'POST') return json({ error: 'POST or GET only' }, 405);
       // Two callers may publish it, and only these: this site's own page, and a machine
       // holding the join key - which is the machine that owns the key, since a browser

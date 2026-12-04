@@ -1251,7 +1251,16 @@ export KAGGLE_API_TOKEN=$("$PY" -c "import json;print(json.load(open('build/kagg
 uv tool run --from kaggle --with six kaggle kernels delete -y bob21savage/song-gpu-pool
 uv tool run --from kaggle --with six kaggle kernels push -p build/fullpush
 uv tool run --from kaggle --with six kaggle kernels status bob21savage/song-gpu-pool
+
+# version 1 and nothing else: /1 pulls the boot, /2 has to answer "not found"
+uv tool run --from kaggle --with six kaggle kernels pull bob21savage/song-gpu-pool/1 -p build/verify_v1 -m
+uv tool run --from kaggle --with six kaggle kernels pull bob21savage/song-gpu-pool/2 -p build/verify_v2 -m
 ```
+
+Pressing Start on the site is a **second** push: the Worker writes its own stub as the
+next version, which is how a fresh kernel that held the full boot ended up with a
+version 2 that no longer was it. If that has happened, run this block again — it deletes
+the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the

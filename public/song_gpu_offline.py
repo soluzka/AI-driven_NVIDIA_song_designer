@@ -125,6 +125,29 @@ def stage(name, detail=''):
 stage('start', WORK)
 
 
+def ask_for_a_run():
+    """Ask the site to push a version whose cell attaches both datasets.
+
+    Kaggle has no call that re-runs a saved version: a push writes the next one, and
+    that version is the run that has the datasets. So a session without them asks for
+    it instead of waiting on a mount that is not coming, and says what came back.
+    """
+    target = (os.environ.get('SONG_START_URL')
+              or 'https://browser.bpiersing.workers.dev/api/gpu/start?force=1').strip()
+    try:
+        request = urllib.request.Request(target, data=b'{}', headers={
+            'content-type': 'application/json', 'user-agent': BOOT_UA})
+        with urllib.request.urlopen(request, timeout=120) as answer:
+            said = answer.read(400).decode('utf-8', 'replace')
+        say('asked for that run:', said[:300], flush=True)
+        stage('batch', 'asked for a run with the datasets attached')
+        return True
+    except Exception as exc:
+        say('could not ask for that run:', exc, flush=True)
+        stage('batch', 'could not ask: %s' % exc)
+        return False
+
+
 # The two endpoints that keep a list of cards: the site's own, and the pool Worker it
 # reads. Both are told, because a machine missing from either is a machine the site
 # will not use.
@@ -557,6 +580,16 @@ if not weights and NETWORK:
     else:
         say('the download did not finish:', fetched.returncode)
 if not weights:
+    # The datasets are missing from this session, so nothing here can warm a model.
+    # Waiting on a mount that is not attached is the silent run this replaces: it asks
+    # the site for the batch run that does attach them, prints what came back, and then
+    # fails with the reason instead of sitting there.
+    say('no ACE-Step weights are mounted in this session, so it cannot serve a song.')
+    asked = ask_for_a_run()
+    if asked:
+        raise SystemExit('no ACE-Step weights here: a run with the datasets attached was '
+                         'asked for, and its boot.log and boot.jsonl are what a pull of '
+                         'it will get')
     raise SystemExit('no ACE-Step weights: attach the weights dataset to this kernel, '
                      'or run it in one that has the internet')
 # --- keep the weights where Kaggle can save them ----------------------------

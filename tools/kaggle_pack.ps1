@@ -225,7 +225,21 @@ if ($Create) {
     # added to a dataset that is not there, which is how one 10.6 GB upload was spent
     # on nothing: the first create failed, the fallback uploaded anyway, and the
     # version call was rejected at the end because the dataset had never been made.
-    $existing = (& uv tool run --from kaggle --with six kaggle datasets list -m 2>$null) -join "`n"
+    # uv prints its own progress ("Installed 35 packages") to stderr, and Windows
+    # PowerShell 5.1 turns a native command's stderr into an ErrorRecord: with
+    # $ErrorActionPreference = 'Stop' that threw at the first list, before anything
+    # was uploaded, and killed a pack that had already unpacked its packages.
+    # Continue around the call keeps the CLI's stdout and drops its stderr.
+    function Invoke-Kaggle([string[]]$Arguments) {
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & uv tool run --from kaggle --with six kaggle @Arguments 2>$null
+        } finally {
+            $ErrorActionPreference = $previous
+        }
+    }
+    $existing = (Invoke-Kaggle @('datasets', 'list', '-m')) -join "`n"
     $pairs = @()
     if (-not $WeightsOnly) { $pairs += , @($codeDir, 'song-gpu-code') }
     if (-not $CodeOnly) { $pairs += , @($weightsSource, 'song-gpu-weights') }
@@ -234,7 +248,7 @@ if ($Create) {
     # Errno 2, so no version was created and nothing failed. This is the only reading
     # that tells the difference between "the uploads ran" and "Kaggle has it".
     function Get-DatasetStamp([string]$slug) {
-        $out = (& uv tool run --from kaggle --with six kaggle datasets list -m 2>$null) -join "`n"
+        $out = (Invoke-Kaggle @('datasets', 'list', '-m')) -join "`n"
         foreach ($line in ($out -split "`n")) {
             if ($line -match ('^\s*' + [regex]::Escape($slug) + '\s+.*?\s+(\d+)\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})')) {
                 return [pscustomobject]@{ Size = [int64]$matches[1]; Updated = [datetime]$matches[2] }
@@ -258,9 +272,9 @@ if ($Create) {
         Push-Location -Path $path
         try {
             if ($known) {
-                & uv tool run --from kaggle --with six kaggle datasets version -p . --dir-mode zip -m 'offline pack'
+                Invoke-Kaggle @('datasets', 'version', '-p', '.', '--dir-mode', 'zip', '-m', 'offline pack')
             } else {
-                & uv tool run --from kaggle --with six kaggle datasets create -p . --dir-mode zip
+                Invoke-Kaggle @('datasets', 'create', '-p', '.', '--dir-mode', 'zip')
             }
             $uploadExit = $LASTEXITCODE
         } finally {

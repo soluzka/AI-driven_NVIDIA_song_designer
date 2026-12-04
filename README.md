@@ -1188,6 +1188,27 @@ be checked first:
 Select-String -Path build\kaggle_pack\code\repo\public\song_gpu_offline.py -Pattern 'the video downloader'
 ```
 
+### The run to use: the whole boot in the notebook
+
+The start above writes a dozen lines that find `public/song_gpu_offline.py` in the code
+dataset and run it. When the run must be `song_gpu_offline.py` itself — the code you can
+read in the notebook, not a stub that looks it up — the push folder holds one cell that
+*is* that file, with a short header above it (find the code dataset, set `SONG_CODE`,
+`SONG_JOIN_KEY`, `SONG_SERVE_MIN`, `SONG_WARM_LIMIT_MIN`). Delete the old kernel, then
+push the folder:
+
+```powershell
+uv tool run --from kaggle --with six kaggle kernels delete -y bob21savage/song-gpu-pool
+uv tool run --from kaggle --with six kaggle kernels push -p build\fullpush
+uv tool run --from kaggle --with six kaggle kernels status bob21savage/song-gpu-pool
+```
+
+`build\fullpush\kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
+number makes `kernels push` answer `The resource was not found` instead of creating the
+kernel. `build\fullpush\song-gpu-pool.ipynb` holds the 979-line cell, so regenerate it
+whenever `public/song_gpu_offline.py` changes — this form freezes the boot in the
+notebook, while the code dataset still supplies `ace-step`, the wheels and the weights.
+
 **Limits:** one start per thirty minutes (the `gpu:started_at` timestamp lives in the
 **pool** Worker's KV at `/state/gpu:started_at`, because the site's own KV runs out of
 daily writes), the weekly allowance is Kaggle's, the kernel is private to your

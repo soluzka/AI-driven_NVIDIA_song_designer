@@ -368,22 +368,6 @@ def unzip_all(folder, dest, names=None):
     return dest
 
 
-CODE = os.environ.get('SONG_CODE') or await_mount('repo')
-if not CODE or not os.path.isdir(CODE):
-    # The dataset may be mounted as zips instead of directories, which is what the
-    # first real run hit: the mount existed, repo/ inside it did not.
-    code_mount = os.path.join('/kaggle/input', 'song-gpu-code')
-    if os.path.isdir(code_mount):
-        packed = unzip_all(code_mount, os.path.join(WORK, 'pack'))
-        candidate = os.path.join(packed, 'repo')
-        if os.path.isdir(candidate):
-            CODE = candidate
-        else:
-            say('extracted', packed, 'but there is no repo/ in it:',
-                sorted(os.listdir(packed))[:10])
-if not CODE or not os.path.isdir(CODE):
-    raise SystemExit('no mounted repository: expected /kaggle/input/<code dataset>/repo or '
-                     'repo.zip. Run tools\\kaggle_pack.ps1 and attach song-gpu-code to the kernel.')
 # The join key is read here, before the lease: claim_lease() writes to the pool with it,
 # and the pool's state endpoints answer 401 without it. It used to be read near the end of
 # the boot, so the first lease write raised NameError and the claim never happened - the
@@ -473,6 +457,24 @@ def claim_lease():
 
 
 claim_lease()
+
+CODE = os.environ.get('SONG_CODE') or await_mount('repo')
+if not CODE or not os.path.isdir(CODE):
+    # The dataset may be mounted as zips instead of directories, which is what the
+    # first real run hit: the mount existed, repo/ inside it did not.
+    code_mount = os.path.join('/kaggle/input', 'song-gpu-code')
+    if os.path.isdir(code_mount):
+        packed = unzip_all(code_mount, os.path.join(WORK, 'pack'))
+        candidate = os.path.join(packed, 'repo')
+        if os.path.isdir(candidate):
+            CODE = candidate
+        else:
+            say('extracted', packed, 'but there is no repo/ in it:',
+                sorted(os.listdir(packed))[:10])
+if not CODE or not os.path.isdir(CODE):
+    raise SystemExit('no mounted repository: expected /kaggle/input/<code dataset>/repo or '
+                     'repo.zip. Run tools\\kaggle_pack.ps1 and attach song-gpu-code to the kernel.')
+
 
 # /kaggle/input is read-only, and the service writes inside its own tree (the wav it
 # renders, and the weights folder on a machine that has to fetch them), so the

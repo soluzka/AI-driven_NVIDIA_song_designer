@@ -8756,19 +8756,35 @@ setTimeout(step,400);
         // does nothing.
         async function adoptLocalDeviceKey() {
             const known = deviceKey();
+            let live = '';
+            let mine = false;
             try {
                 const answer = await fetch('http://127.0.0.1:8091/api/device/key', { cache: 'no-store' });
-                if (!answer.ok) return;
-                const data = await answer.json();
-                const key = String((data && data.key) || '').trim();
-                if (!key || key === known) return;
-                // A stored key that no longer matches this machine is why a card refused
-                // this browser with "carrying a different one": it was paired once, and
-                // the key it kept was from then. The machine running the page is the one
-                // that decides, so its key replaces whatever was kept.
-                try { localStorage.setItem('deviceKey', key); } catch (err) {}
-                publishDeviceKey(key);
+                if (answer.ok) {
+                    const data = await answer.json();
+                    live = String((data && data.key) || '').trim();
+                    mine = Boolean(live);
+                }
             } catch (err) {}
+            if (!live) {
+                // No machine of ours on this device - a phone, or the PC's service not
+                // running. The site keeps the key the machine published, and a card is
+                // built from that same one, so take it: going without was what left every
+                // download refused while the card was up and serving.
+                try {
+                    const answer = await fetch('/api/gpu/device-key', { cache: 'no-store' });
+                    if (answer.ok) {
+                        const data = await answer.json();
+                        live = String((data && data.key) || '').trim();
+                    }
+                } catch (err) {}
+            }
+            if (!live || live === known) return;
+            // A stored key that no longer matches is why a card refused this browser with
+            // "carrying a different one": it was paired once, and the key it kept was from
+            // then. What this device serves, or the site's copy of it, replaces it.
+            try { localStorage.setItem('deviceKey', live); } catch (err) {}
+            if (mine) publishDeviceKey(live);
         }
         adoptLocalDeviceKey();
 

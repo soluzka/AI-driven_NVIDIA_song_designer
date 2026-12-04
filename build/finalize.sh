@@ -45,7 +45,9 @@ PY
 
 # The Workers are published by this script too, so their sources are committed here as
 # well: a pool rule once went live on the Worker while its edit stayed uncommitted.
-git -c safe.directory="$PWD" add README.md public/song_gpu_offline.py pool-worker.js worker.js
+# Everything this script publishes is committed by it, the page included: the page
+# once went live uncommitted because only the Workers were listed here.
+git -c safe.directory="$PWD" add README.md public/song_gpu_offline.py public/index.html pool-worker.js worker.js
 if git -c safe.directory="$PWD" diff --cached --quiet; then
   echo "nothing to commit"
 else

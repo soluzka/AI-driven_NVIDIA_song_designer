@@ -88,7 +88,10 @@ Say 'copying the repository (no .git, no models, no environments) ...'
 # named here. A stale log in the package is a log somebody will read as this run's.
 $excludeDirs = @('.git', '.venv', 'node_modules', 'build', (Join-Path $Root 'logs'),
                  (Join-Path $Root 'song_service\models'),
-                 (Join-Path $Root 'song_service\logs'), 'tools\node', '__pycache__', 'dist')
+                 (Join-Path $Root 'song_service\logs'),
+                 # 28 MB of test vocal clips and this machine's service logs, gitignored but
+                 # copied anyway because robocopy does not read .gitignore.
+                 (Join-Path $Root 'voice_service\logs'), 'tools\node', '__pycache__', 'dist')
 # A stage directory from the last pack keeps the files this one excludes: robocopy copies
 # into it rather than replacing it, so build_exe.err and run_web.err survived every
 # repack even after *.err was named. The directory goes first, and /PURGE keeps the copy

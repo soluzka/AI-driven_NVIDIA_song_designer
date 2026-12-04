@@ -909,6 +909,30 @@ if carried_key:
     os.environ['DEVICE_KEY'] = carried_key
 say('device key:', 'the PC key from the cell, so a paired browser works here'
     if carried_key else 'made on this card, so a paired browser will be refused')
+
+
+def vram_gb():
+    """The card's memory, from nvidia-smi: no torch import and no CUDA context here."""
+    try:
+        out = subprocess.run(
+            ['nvidia-smi', '--query-gpu=memory.total', '--format=csv,noheader,nounits'],
+            capture_output=True, text=True, timeout=20).stdout
+        sizes = [float(token) for token in out.split() if token.replace('.', '', 1).isdigit()]
+        return max(sizes) / 1024.0 if sizes else 0.0
+    except Exception:  # noqa: BLE001 - a missing nvidia-smi is just an unknown card
+        return 0.0
+
+
+if not (os.environ.get('ACE_CPU_OFFLOAD') or '').strip():
+    room = vram_gb()
+    if room >= 12:
+        # 7.9 GB of weights in a 14.6 GB T4 fit without paging them through the host, and
+        # the offload path is where a T4 warm sat at "warming" for minutes with
+        # warm_failed still null. Off is the cheaper and more likely correct setting here.
+        os.environ['ACE_CPU_OFFLOAD'] = '0'
+        say('cpu offload: off - %.1f GB of VRAM holds the 7.9 GB model' % room)
+    elif room:
+        say('cpu offload: left on - %.1f GB of VRAM does not hold the model' % room)
 song_log = os.path.join(WORK, 'song.log')
 
 
@@ -963,6 +987,24 @@ def patch_huggingface_hub():
     return shim
 
 
+def log_since(offset):
+    """What the service wrote to song.log after `offset`, and the new offset.
+
+    Waiting on /health alone cannot say *where* a warm stopped: warming stays true while
+    the loader runs, and warm_failed only fills when it raises. On a card the warm sat at
+    263 seconds with both of those unchanged, so the loader's own lines are copied into
+    this console as they appear - the next run says which file it stopped on.
+    """
+    try:
+        with open(song_log, 'rb') as handle:
+            handle.seek(offset)
+            chunk = handle.read()
+    except OSError:
+        return '', offset
+    text = chunk.decode('utf-8', 'replace').strip()
+    return text, offset + len(chunk)
+
+
 def boot_service(mode):
     """Start the song service and wait for /health: (proc, health, state)."""
     log = open(song_log, mode)
@@ -970,6 +1012,7 @@ def boot_service(mode):
                             stdout=log, stderr=subprocess.STDOUT)
     health = ''
     state = {}
+    offset = 0
     for attempt in range(36):
         answered = False
         try:
@@ -992,6 +1035,9 @@ def boot_service(mode):
                 str(attempt * 5) + 's')
             if answered:
                 say('   ', health_summary(state))
+            written, offset = log_since(offset)
+            if written:
+                say('   song.log:', written[-1200:])
         time.sleep(5)
     return proc, health, state
 

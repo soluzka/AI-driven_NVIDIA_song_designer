@@ -848,9 +848,23 @@ else:
 
 say('ready: the service is on', PORT, 'behind', url)
 stage('serving', '%s behind %s' % (PORT, url))
-# The kernel has to stay alive for the tunnel and the service to keep serving.
+# The kernel has to stay alive for the tunnel and the service to keep serving, and
+# Kaggle uploads a session's Output only when it ends - so a card runs until it is
+# stopped, not until the boot is done. SONG_SERVE_MIN makes a run end by itself: it
+# serves that many minutes, breaks, the session finishes and its boot.log and
+# boot.jsonl upload, which is what `kaggle kernels output` then gets. Unset means
+# serve until stopped.
+serve_minutes = float(os.environ.get('SONG_SERVE_MIN') or 0)
+serve_until = time.time() + serve_minutes * 60 if serve_minutes > 0 else 0
+if serve_until:
+    say('serving for %.0f minutes, then this run ends so its Output can be pulled'
+        % serve_minutes)
 while True:
     time.sleep(60)
     if proc.poll() is not None:
         say('the song service exited; nothing left to serve')
+        break
+    if serve_until and time.time() >= serve_until:
+        say('the serve window is over; ending this run so boot.log and boot.jsonl upload')
+        stage('ended', 'served %.0f minutes' % serve_minutes)
         break

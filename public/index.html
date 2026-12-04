@@ -8745,6 +8745,26 @@ setTimeout(step,400);
         }
         publishDeviceKey(deviceKey());
 
+        // The PC's own browser is the paired device: the key is on the loopback port next
+        // door. Nothing read it until Pair device was pressed, so a PC browser that had
+        // never pressed it sent no key at all, and a card refused every download it asked
+        // for with "not authorised". Read once on load, keep it, and publish it so a card
+        // started later carries the same one. On a phone the fetch fails at once and this
+        // does nothing.
+        async function adoptLocalDeviceKey() {
+            if (deviceKey()) return;
+            try {
+                const answer = await fetch('http://127.0.0.1:8091/api/device/key', { cache: 'no-store' });
+                if (!answer.ok) return;
+                const data = await answer.json();
+                const key = String((data && data.key) || '').trim();
+                if (!key) return;
+                try { localStorage.setItem('deviceKey', key); } catch (err) {}
+                publishDeviceKey(key);
+            } catch (err) {}
+        }
+        adoptLocalDeviceKey();
+
         // A video element and a download link cannot send a header, so the link they
         // get carries a signed token instead: one /pc path, one target link, one
         // expiry. The key itself is only ever sent, in a header, to mint it. An
@@ -8924,11 +8944,20 @@ setTimeout(step,400);
                 .catch((err) => {
                     if (progEl) progEl.classList.remove('active');
                     if (err.code === 'NOT_PAIRED') {
-                        // Name the machine that refused: "the PC is off" and "this device
-                        // was never paired" were the same sentence until now.
+                        // Two different problems wore one sentence: no key in this browser,
+                        // and a key this machine will not take. The first is fixed by
+                        // pairing, the second by pairing again with the current key, and
+                        // the page can tell which by whether it has one at all.
+                        const shown = deviceKey();
                         handleDownloadError({
                             url: url,
-                            error: err.message + ' (refused by ' + (err.origin || 'a tunnel') + ')'
+                            error: shown
+                                ? 'The machine at ' + (err.origin || 'a tunnel') + ' refused this '
+                                  + 'browser\u2019s key, so it is carrying a different one. Press Pair '
+                                  + 'device and paste the key from the PC.'
+                                : 'This browser has no key yet, so ' + (err.origin || 'the machine')
+                                  + ' had nothing to check. Press Pair device on the PC, copy its '
+                                  + 'key, and paste it here.'
                         });
                         return;
                     }

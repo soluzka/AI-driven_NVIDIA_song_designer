@@ -1283,6 +1283,10 @@ Worker's state, and nothing else pushes while it is live. This is the code in
 there is no second copy to drift:
 
 ```python
+# read before the lease: write_state() sends it as x-join-key, so a claim without it
+# answers 401 and nothing is leased
+join_key = (os.environ.get('SONG_JOIN_KEY') or '').strip()
+
 LEASE_ID = '%d-%04x' % (int(time.time()), int.from_bytes(os.urandom(2), 'big'))
 LEASE_RENEW_S = 60
 POOL_STATE = 'https://song-pool.bpiersing.workers.dev/state/'

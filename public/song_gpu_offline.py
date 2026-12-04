@@ -123,7 +123,8 @@ def stage(name, detail=''):
         say('could not append to', BOOT_JSONL, exc)
     target = (os.environ.get('SONG_PROGRESS_URL')
               or 'https://browser.bpiersing.workers.dev/api/gpu/stage').strip()
-    join_key = (os.environ.get('SONG_JOIN_KEY') or '').strip()
+    # join_key was read at the top, before the lease; said here so the log shows it
+
     if not target or not join_key:
         return
     try:
@@ -383,6 +384,12 @@ if not CODE or not os.path.isdir(CODE):
 if not CODE or not os.path.isdir(CODE):
     raise SystemExit('no mounted repository: expected /kaggle/input/<code dataset>/repo or '
                      'repo.zip. Run tools\\kaggle_pack.ps1 and attach song-gpu-code to the kernel.')
+# The join key is read here, before the lease: claim_lease() writes to the pool with it,
+# and the pool's state endpoints answer 401 without it. It used to be read near the end of
+# the boot, so the first lease write raised NameError and the claim never happened - the
+# one thing the lease exists to do.
+join_key = (os.environ.get('SONG_JOIN_KEY') or '').strip()
+
 # --- the lease: one card serves, a duplicate stands down ---------------------
 # The pool keeps gpu:lease = {"id", "url", "expires"}. A run that starts while another
 # live lease owns the card exits here, before the 10 GB copy, so a stray press cannot
@@ -1063,7 +1070,7 @@ say('tunnel:', url)
 stage('tunnel', url)
 
 # --- join the pool ----------------------------------------------------------
-join_key = (os.environ.get('SONG_JOIN_KEY') or '').strip()
+# join_key was read at the top, before the lease, and that is the value used here too.
 if not join_key:
     say('no join key in this kernel, so the card is not in the pool: use', url)
 else:

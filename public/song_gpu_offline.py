@@ -36,8 +36,12 @@ PORT = int(os.environ.get('SONG_PORT') or 8090)
 VOICE_PORT = 8095
 
 
-def say(*parts):
-    print(' '.join(str(p) for p in parts), flush=True)
+def say(*parts, **beyond):
+    # The boot's console lines take print's own keywords (flush=True on the lines that
+    # matter for a live tail), so they are passed through rather than dropped: a say()
+    # that took no keywords raised TypeError on the copy line and ended the first run
+    # that ever reached it.
+    print(' '.join(str(p) for p in parts), **beyond)
 
 
 # A cancelled session keeps nothing but its Output, so the boot's own lines go there

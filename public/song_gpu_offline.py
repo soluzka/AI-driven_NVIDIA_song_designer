@@ -975,6 +975,22 @@ if NETWORK and not missing_download_package:
 # --- the tunnel -------------------------------------------------------------
 binary = os.path.join(PACKED, 'cloudflared-linux-amd64')
 if not os.path.isfile(binary):
+    # The code dataset carries cloudflared as cloudflared.zip: Kaggle's uploader dies on a
+    # loose 20 MB binary from this machine, so the zip is what gets published and the boot
+    # unpacks it. Kaggle gives datasets no execute permission, so it lands in WORK anyway.
+    packed_zip = os.path.join(PACKED, 'cloudflared.zip')
+    if os.path.isfile(packed_zip):
+        import zipfile
+        say('cloudflared is a zip in this dataset; unpacking it ...')
+        with zipfile.ZipFile(packed_zip) as archive:
+            members = [n for n in archive.namelist()
+                       if n.rsplit('/', 1)[-1] == 'cloudflared-linux-amd64']
+            if members:
+                binary = os.path.join(WORK, 'cloudflared-linux-amd64')
+                with archive.open(members[0]) as source, open(binary, 'wb') as target:
+                    shutil.copyfileobj(source, target)
+                say('unpacked', os.path.getsize(binary) // 1048576, 'MB to', binary)
+if not os.path.isfile(binary):
     raise SystemExit('no cloudflared binary next to the repo: ' + binary)
 # /kaggle/input is read-only: chmod on the mounted copy fails with EROFS ([Errno 30]),
 # so copy the binary into the working directory before making it executable. The

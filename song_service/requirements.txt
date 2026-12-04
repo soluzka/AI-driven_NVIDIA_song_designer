@@ -86,6 +86,12 @@ scipy
 # demucs: splits a rendered song into the model's vocal and its backing, so the
 # voice map is applied to the words and not to the instruments.
 demucs
+# demucs 4.1.0 imports sphn at the top of its api.py and only then falls back on
+# ffmpeg for a file it cannot read. Named here because the Kaggle pack installs
+# with --no-deps: without this line its pylibs held demucs but no sphn, and every
+# song died on the kernel at "No module named 'sphn'". 0.2.1 is the version the
+# card here already resolved, and the one PyPI ships for Linux cp313.
+sphn==0.2.1
 # numpy: app.py imports it by name for the mix and the pitch measurement. Pinned to
 # the version the models run on here, so a reinstall cannot move the array API
 # under torch.

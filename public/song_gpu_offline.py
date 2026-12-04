@@ -75,6 +75,16 @@ def tee_boot_log():
 
 tee_boot_log()
 
+# The console is the notebook's stdout, so the first line is printed before any
+# mount is looked at: a session that shows nothing looks the same as one that is
+# still waiting, and "Session is starting" is the session, not the cell. These
+# lines say which boot this is and what it can see, and boot.log holds the same
+# text, since a cancelled session keeps only its Output.
+say('boot:', sys.version.split()[0], 'starting in', WORK)
+say('boot: /kaggle/input holds',
+    sorted(os.listdir('/kaggle/input')) if os.path.isdir('/kaggle/input') else 'nothing')
+say('boot: the same lines go to', os.path.join(WORK, 'boot.log'))
+
 
 # The two endpoints that keep a list of cards: the site's own, and the pool Worker it
 # reads. Both are told, because a machine missing from either is a machine the site
@@ -212,8 +222,12 @@ def await_mount(name, minutes=None):
         return found
     budget = float(minutes or os.environ.get('SONG_WAIT_MOUNT_MIN') or 20)
     deadline = time.time() + budget * 60
+    attempt = 0
     while not found and time.time() < deadline:
-        say('waiting for the mount:', name, '...', flush=True)
+        attempt += 1
+        seen = sorted(os.listdir('/kaggle/input')) if os.path.isdir('/kaggle/input') else []
+        say('waiting for the mount: %s (attempt %d, %.0fs left, /kaggle/input holds %s)'
+            % (name, attempt, deadline - time.time(), seen), flush=True)
         time.sleep(20)
         found = mount(name)
     return found
@@ -374,14 +388,17 @@ if not weights and os.path.isdir(weights_mount) and not zipped_weights:
     deadline = time.time() + minutes * 60
     while not weights and time.time() < deadline:
         seen = 0
+        count = 0
         for folder, _dirs, files in os.walk(weights_mount):
             for filename in files:
+                count += 1
                 try:
                     seen += os.path.getsize(os.path.join(folder, filename))
                 except OSError:
                     pass
-        say('waiting for the weights to finish arriving: %.1f GB in %s'
-            % (seen / (1024 ** 3), weights_mount), flush=True)
+        say('waiting for the weights to finish arriving: %.1f GB, %d files in %s '
+            '(%.0fs left in this wait)'
+            % (seen / (1024 ** 3), count, weights_mount, deadline - time.time()), flush=True)
         time.sleep(20)
         weights = mount('ACE-Step-v1-3.5B')
 if not weights and os.path.isdir(weights_mount):

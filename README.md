@@ -1265,38 +1265,12 @@ notebook, while the code dataset still supplies `ace-step`, the wheels, the weig
 
 #### Why a push sits in QUEUED
 
-**Two batch GPU sessions held forever.** Kaggle allows two batch GPU sessions per
-account, and the forced start says so in the body of its refusal:
-
-```
-"error": "Kaggle refused the run: Maximum batch GPU session count of 2 reached."
-```
-
-The cause was in the pushed header: it set `SONG_SERVE_MIN` to empty, and empty means
-serve until stopped — so a started run never ended, never gave its session back, and
-after two of them every later version queued with an empty console (`kaggle kernels logs`
-has nothing for a queued version). The shape was never it: pushes with `machine_shape`
-removed read back as `machine_shape stored: NvidiaTeslaT4`, and one of them started while
-two others queued.
-
-Fixed in three places, so a run always ends by itself and gives the slot back:
-
-| where | what it does now |
-| --- | --- |
-| `public/song_gpu_offline.py` | unset `SONG_SERVE_MIN` means **8 minutes**, not forever; `0` still means forever |
-| the header in the block above | sets `SONG_SERVE_MIN = '8'` explicitly |
-| `worker.js` | `?serve=N` wins, then `KAGGLE_SERVE_MIN`, then 8 minutes; `?serve=0` asks for serve-until-stopped |
-
-`delete` does not free a session: a run keeps its slot until it ends. To clear one that
-is already stuck, stop it in Kaggle (the notebook's Stop session / Cancel run) or wait
-for its window, then check for a free slot:
-
-```bash
-curl -s -X POST 'https://browser.bpiersing.workers.dev/api/gpu/start?force=1' | head -c 200
-```
-
-`"started":true` means a slot was free and a run went out; the `Maximum batch GPU session
-count of 2 reached` message means two sessions are still held.
+Kaggle allows **two batch GPU sessions** per account. With both held, every push comes
+back `QUEUED` and `kaggle kernels logs` stays empty until a slot frees. A run holds its
+slot until it ends, which is what the 8-minute serving window is for: `SONG_SERVE_MIN`
+defaults to 8 in the boot, the header above sets it, and `worker.js` falls back to it
+too (`?serve=0` asks for serve-until-stopped). **Deleting the kernel does not free a
+session** — the run keeps its slot until it ends on its own.
 
 #### The deploy commands (and what a kernel push needs)
 

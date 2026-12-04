@@ -83,10 +83,14 @@ Say 'copying the repository (no .git, no models, no environments) ...'
 # acestep.models, and the kernel warmed with "No module named 'acestep.models'". The
 # weights folder is named by its full path instead - a relative one is not honoured and
 # let 12 GB of weights into the package.
-$excludeDirs = @('.git', '.venv', 'node_modules', 'build', (Join-Path $Root 'song_service\models'),
+# logs and *.err are this machine's leftovers from past runs: nothing in the kernel
+# reads them, and they shipped in every version of the code dataset until they were
+# named here. A stale log in the package is a log somebody will read as this run's.
+$excludeDirs = @('.git', '.venv', 'node_modules', 'build', (Join-Path $Root 'logs'),
+                 (Join-Path $Root 'song_service\models'),
                  (Join-Path $Root 'song_service\logs'), 'tools\node', '__pycache__', 'dist')
 $args = @($Root, $repoCopy, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1',
-          '/XD') + $excludeDirs + @('/XF', '*.log', '*.pyc')
+          '/XD') + $excludeDirs + @('/XF', '*.log', '*.pyc', '*.err')
 & robocopy @args | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed with $LASTEXITCODE" }
 

@@ -198,6 +198,27 @@ def mount(name, root='/kaggle/input'):
     return direct if os.path.exists(direct) else ''
 
 
+def await_mount(name, minutes=None):
+    """mount(), but wait for a dataset the session is still adding.
+
+    Kaggle adds an attached dataset to a session while the notebook starts, so a
+    press that runs the boot can look for a name that is not there yet. A
+    SystemExit at that moment cut the add off, which is what "no mounted
+    repository" and "no ACE-Step weights" were. The wait is bounded, and a name
+    that never arrives still fails below with the message it always had.
+    """
+    found = mount(name)
+    if found:
+        return found
+    budget = float(minutes or os.environ.get('SONG_WAIT_MOUNT_MIN') or 20)
+    deadline = time.time() + budget * 60
+    while not found and time.time() < deadline:
+        say('waiting for the mount:', name, '...', flush=True)
+        time.sleep(20)
+        found = mount(name)
+    return found
+
+
 def free_gb(path):
     """Space left under a path; /kaggle/working is a fixed-size disk."""
     try:
@@ -255,7 +276,7 @@ def unzip_all(folder, dest, names=None):
     return dest
 
 
-CODE = os.environ.get('SONG_CODE') or mount('repo')
+CODE = os.environ.get('SONG_CODE') or await_mount('repo')
 if not CODE or not os.path.isdir(CODE):
     # The dataset may be mounted as zips instead of directories, which is what the
     # first real run hit: the mount existed, repo/ inside it did not.
@@ -331,7 +352,8 @@ say('ACE_REPO for the services:', ace)
 say('PYTHONPATH for the services:', os.environ['PYTHONPATH'])
 
 # --- the weights ------------------------------------------------------------
-weights_mount = mount('song-gpu-weights') or os.path.join('/kaggle/input', 'song-gpu-weights')
+weights_mount = (await_mount('song-gpu-weights')
+                 or os.path.join('/kaggle/input', 'song-gpu-weights'))
 weights = mount('ACE-Step-v1-3.5B')
 # A mounted dataset is still being filled while the notebook starts: Kaggle adds it
 # to the session, and a press that runs this boot can land before that add has

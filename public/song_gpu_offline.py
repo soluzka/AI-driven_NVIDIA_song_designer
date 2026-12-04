@@ -30,6 +30,16 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import warnings
+
+# Kaggle's own mistune and nbconvert are compiled under 3.13 after the run, while
+# papermill writes the notebook back, and each emits a SyntaxWarning: "invalid escape
+# sequence '\\|'" from /usr/local/.../mistune.py and "'\\_'" from nbconvert's
+# filter_links.py. Those are the image's lines, not this boot's, and they land at the
+# end of the console where the boot's own reason should be. Ignoring the category here
+# and through PYTHONWARNINGS keeps them out of what a reader sees.
+warnings.filterwarnings('ignore', category=SyntaxWarning)
+os.environ.setdefault('PYTHONWARNINGS', 'ignore::SyntaxWarning')
 
 WORK = '/kaggle/working' if os.path.isdir('/kaggle/working') else '.'
 PORT = int(os.environ.get('SONG_PORT') or 8090)

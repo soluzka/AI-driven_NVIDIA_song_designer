@@ -109,6 +109,12 @@ BOOT_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
            '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
 
 
+# Read once, at the top: stage() posts with it on the very first line of the boot, the
+# lease claims with it, and the join at the end uses it too. It used to be read near the
+# end, which made stage('start') a NameError before anything else could run, and before
+# that made claim_lease() write without a key.
+join_key = (os.environ.get('SONG_JOIN_KEY') or '').strip()
+
 def stage(name, detail=''):
     """Record one stage of the boot, in the Output and on the site."""
     line = {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
@@ -123,14 +129,13 @@ def stage(name, detail=''):
         say('could not append to', BOOT_JSONL, exc)
     target = (os.environ.get('SONG_PROGRESS_URL')
               or 'https://browser.bpiersing.workers.dev/api/gpu/stage').strip()
-    # join_key was read at the top, before the lease; said here so the log shows it
-
-    if not target or not join_key:
+    key = globals().get('join_key', '')
+    if not target or not key:
         return
     try:
         request = urllib.request.Request(target, data=json.dumps(line).encode(), headers={
             'content-type': 'application/json', 'user-agent': BOOT_UA,
-            'x-join-key': join_key})
+            'x-join-key': key})
         with urllib.request.urlopen(request, timeout=10) as answer:
             answer.read(200)
     except Exception as exc:
@@ -367,12 +372,6 @@ def unzip_all(folder, dest, names=None):
             os.rmdir(inner)
     return dest
 
-
-# The join key is read here, before the lease: claim_lease() writes to the pool with it,
-# and the pool's state endpoints answer 401 without it. It used to be read near the end of
-# the boot, so the first lease write raised NameError and the claim never happened - the
-# one thing the lease exists to do.
-join_key = (os.environ.get('SONG_JOIN_KEY') or '').strip()
 
 # --- the lease: one card serves, a duplicate stands down ---------------------
 # The pool keeps gpu:lease = {"id", "url", "expires"}. A run that starts while another

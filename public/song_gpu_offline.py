@@ -168,34 +168,30 @@ def card_facts(state):
 
 
 def mount(name, root='/kaggle/input'):
-    """The first mounted path that ends with this name, or ''. The root is a parameter
-    so the search can be exercised against a folder that is not a Kaggle mount."""
+    """The first mounted path that holds a directory called this name, or ''.
+
+    Three shapes reach /kaggle/input in this account: a kernel source at
+    /kaggle/input/<slug>/models/<name>, a dataset pushed through the API at
+    /kaggle/input/datasets/<owner>/<slug>/<name>, and, in some sessions, the
+    short /kaggle/input/<slug>/<name>. A depth-limited walk covers all of them.
+    The older search looked one or two folders deep, so a session whose
+    /kaggle/input held only `datasets` never found ACE-Step-v1-3.5B there - it
+    exited with "no ACE-Step weights" while the weights were mounted - and the
+    same session did find the repository only because the pushed kernel passed
+    SONG_CODE in.
+    """
+    wanted = name.lower()
+    base = os.path.abspath(root)
     try:
-        for entry in sorted(os.listdir(root)):
-            for inner in (entry, os.path.join(entry, entry.replace('-', '_'))):
-                candidate = os.path.join(root, inner)
-                if os.path.isdir(candidate):
-                    for item in sorted(os.listdir(candidate)):
-                        if item.lower() == name.lower():
-                            return os.path.join(candidate, item)
-                    # A kernel source mounts a whole Output one folder deeper than a
-                    # dataset does: the weights are saved as models/ACE-Step-v1-3.5B,
-                    # so they arrive at /kaggle/input/<kernel-slug>/models/<name>.
-                    try:
-                        subs = sorted(os.listdir(candidate))
-                    except OSError:
-                        subs = []
-                    for sub in subs:
-                        deeper = os.path.join(candidate, sub)
-                        if not os.path.isdir(deeper):
-                            continue
-                        try:
-                            inner_files = sorted(os.listdir(deeper))
-                        except OSError:
-                            continue
-                        for item in inner_files:
-                            if item.lower() == name.lower():
-                                return os.path.join(deeper, item)
+        for current, dirs, files in os.walk(base):
+            relative = os.path.relpath(current, base)
+            depth = 0 if relative == os.curdir else relative.count(os.sep) + 1
+            if depth >= 4:
+                dirs[:] = []
+                continue
+            for entry in sorted(dirs):
+                if entry.lower() == wanted:
+                    return os.path.join(current, entry)
     except OSError:
         pass
     direct = os.path.join(root, name)
@@ -335,7 +331,7 @@ say('ACE_REPO for the services:', ace)
 say('PYTHONPATH for the services:', os.environ['PYTHONPATH'])
 
 # --- the weights ------------------------------------------------------------
-weights_mount = os.path.join('/kaggle/input', 'song-gpu-weights')
+weights_mount = mount('song-gpu-weights') or os.path.join('/kaggle/input', 'song-gpu-weights')
 weights = mount('ACE-Step-v1-3.5B')
 if not weights and os.path.isdir(weights_mount):
     # Zipped weights are extracted here too; only the ACE-Step tree is unpacked,

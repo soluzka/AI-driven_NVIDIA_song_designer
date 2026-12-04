@@ -1269,19 +1269,17 @@ the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1213` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1170` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
 
-##Right after the claim the boot runs a **preflight** on the mounted code dataset: it prints
-`preflight repo: …` and `preflight cloudflared: …` (a loose binary or `cloudflared.zip`),
-so a bad dataset is named before the 10 GB copy instead of during the tunnel step. A mount
-that is not there yet is not a failure: for the first `SONG_PREFLIGHT_WAIT_S` seconds
-(default 120) it says it is waiting, then it waits for the dataset the way `await_mount`
-always did, and only exits after `SONG_PREFLIGHT_GIVE_UP_MIN` minutes (default 20), printing
-`preflight repo: not mounted` / `preflight cloudflared: not mounted` with what
-`/kaggle/input` holds.
+##Once the repo is resolved and before the 10 GB copy, the boot prints two lines about the
+dataset it actually chose: `preflight repo: … (N entries)` and `preflight cloudflared: …`
+(the loose binary, or `cloudflared.zip`). A missing binary exits there instead of at the
+tunnel step, and because the check runs after the resolved repo is known it also covers a
+dataset that arrived as `repo.zip` and was unpacked first. There is no separate wait: the
+`await_mount` path above already waited for the dataset.
 
 ## Why a push sits in QUEUED, and the lease that stops it
 

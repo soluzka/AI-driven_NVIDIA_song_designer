@@ -458,68 +458,6 @@ def claim_lease():
 
 claim_lease()
 
-# --- preflight: the two things the run cannot start without -----------------
-# A dataset missing repo/ or the cloudflared binary used to surface only after the
-# 10 GB copy, as "no cloudflared binary next to the repo" or a failed import. Both are
-# known right here, so they are checked and said out loud before anything is copied.
-# It does not fail fast at the cost of a slow session: for the first
-# PREFLIGHT_WAIT_S seconds a missing mount is reported, then the check waits like
-# await_mount always did, up to PREFLIGHT_GIVE_UP_MIN, and only then exits. Kaggle adds
-# a dataset to a session while it starts, and a mount two minutes late is normal.
-PREFLIGHT_WAIT_S = int(os.environ.get('SONG_PREFLIGHT_WAIT_S') or 120)
-PREFLIGHT_GIVE_UP_MIN = int(os.environ.get('SONG_PREFLIGHT_GIVE_UP_MIN') or 20)
-
-
-def preflight_probe(root):
-    """(repo path, cloudflared path): the two things the copy cannot start without."""
-    repo = mount('repo', root)
-    binary = ''
-    if repo:
-        code_root = os.path.dirname(repo)
-        loose = os.path.join(code_root, 'cloudflared-linux-amd64')
-        packed = os.path.join(code_root, 'cloudflared.zip')
-        if os.path.isfile(loose):
-            binary = loose
-        elif os.path.isfile(packed):
-            binary = packed
-    return repo, binary
-
-
-def preflight(root='/kaggle/input'):
-    started = time.time()
-    quick = started + PREFLIGHT_WAIT_S
-    hard = started + PREFLIGHT_GIVE_UP_MIN * 60
-    waited_long = False
-    while True:
-        repo, binary = preflight_probe(root)
-        if repo and binary:
-            say('preflight repo:', repo, '(%d entries)' % len(os.listdir(repo)))
-            say('preflight cloudflared:', binary,
-                '(%d MB%s)' % (os.path.getsize(binary) // 1048576,
-                                ', a zip the boot unpacks' if binary.endswith('.zip') else ''))
-            return
-        if time.time() >= hard:
-            held = (sorted(os.listdir(root))[:10] if os.path.isdir(root)
-                    else 'nothing, there is no ' + root)
-            say('preflight repo:', repo or 'not mounted')
-            say('preflight cloudflared:', binary or 'not mounted')
-            raise SystemExit('preflight: %s not found after %.0f minutes; %s holds %s. '
-                             'Nothing was copied and no model was loaded.'
-                             % ('repo/' if not repo else 'cloudflared',
-                                (time.time() - started) / 60.0, root, held))
-        if not waited_long and time.time() >= quick:
-            say('preflight: repo/ or cloudflared is not mounted yet; waiting for the '
-                'dataset like await_mount does, up to %d minutes' % PREFLIGHT_GIVE_UP_MIN)
-            waited_long = True
-        elif not waited_long:
-            say('preflight: waiting for %s (%.0fs before falling back to the long wait)'
-                % (', '.join(n for n, path in (('repo/', repo),
-                                               ('cloudflared', binary)) if not path),
-                   quick - time.time()))
-        time.sleep(5)
-
-
-preflight()
 
 CODE = os.environ.get('SONG_CODE') or await_mount('repo')
 if not CODE or not os.path.isdir(CODE):
@@ -544,6 +482,25 @@ if not CODE or not os.path.isdir(CODE):
 # repository is copied into the working directory and everything runs from the copy.
 MOUNTED = CODE
 PACKED = os.path.dirname(MOUNTED)
+
+# Said before the copy, not after it: a missing binary used to surface only at the tunnel
+# step, once 10 GB had been copied. PACKED is the parent of the repo the boot actually
+# resolved, so this looks at the right dataset whether it arrived as directories or as
+# repo.zip and was just unpacked, and it needs no wait of its own - await_mount has
+# already done that.
+packed_binary = ''
+for candidate in ('cloudflared-linux-amd64', 'cloudflared.zip'):
+    if os.path.isfile(os.path.join(PACKED, candidate)):
+        packed_binary = os.path.join(PACKED, candidate)
+        break
+say('preflight repo:', MOUNTED, '(%d entries)' % len(os.listdir(MOUNTED)))
+say('preflight cloudflared:', packed_binary or 'MISSING next to the repo')
+if not packed_binary:
+    held = (sorted(os.listdir('/kaggle/input'))[:10] if os.path.isdir('/kaggle/input')
+            else 'no /kaggle/input in this session')
+    raise SystemExit('no cloudflared-linux-amd64 or cloudflared.zip in ' + PACKED
+                     + '; /kaggle/input holds ' + repr(held))
+
 REPO = os.path.join(WORK, 'repo')
 if os.path.abspath(MOUNTED) != os.path.abspath(REPO):
     say('copying the repository into', REPO, '...')

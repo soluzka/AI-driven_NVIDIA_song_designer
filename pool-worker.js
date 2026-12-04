@@ -273,6 +273,19 @@ const STATE_KEYS = new Set(['gpu:started_at', 'gpu:joined_at', 'gpu:guard_at', '
 // re-post it already sends, so a healthy card holds it for hours and a card that stops
 // answering lets it lapse. Three missed re-posts and the card is stale.
 const LEASE_TTL_MS = 6 * 60 * 1000;
+// A lease with no URL is a boot in progress, not a card the site can reach. It is still
+// exclusive for this long - the same grace the boot allows itself before it drops a
+// lease it never turned into a tunnel - so two boots cannot both take the pool while
+// neither has an address. Past the grace the placeholder is a boot that broke, and the
+// next one claims over it instead of standing down for ever.
+const PLACEHOLDER_GRACE_MS = 10 * 60 * 1000;
+
+// The boot's lease id is '<epoch seconds>-<hex>', so the claim time is readable from it.
+function leaseClaimedAt(held) {
+  const epoch = Number(String((held && held.id) || '').split('-')[0]);
+  return Number.isFinite(epoch) && epoch > 0 ? epoch * 1000 : 0;
+}
+
 const STATE_PREFIX = '/state/';
 
 async function readState(env, key) {
@@ -650,12 +663,21 @@ export default {
         // and a boot that broke before the tunnel used to keep renewing one of those for
         // as long as its session lived - every other run was refused with 409 and stood
         // down, so the pool looked held by a card that could not serve anything.
-        const serving = held && String(held.url || '').trim();
-        if (serving && Number(held.expires) > Date.now() && incoming && incoming.id !== held.id) {
-          return json({
-            error: 'Another card holds the lease until '
-              + new Date(Number(held.expires)).toISOString(),
-          }, 409);
+        const live = held && Number(held.expires) > Date.now();
+        if (live && incoming && incoming.id !== held.id) {
+          if (String(held.url || '').trim()) {
+            return json({
+              error: 'Another card holds the lease until '
+                + new Date(Number(held.expires)).toISOString(),
+            }, 409);
+          }
+          if (Date.now() - leaseClaimedAt(held) <= PLACEHOLDER_GRACE_MS) {
+            return json({
+              error: 'Another card is booting this pool (lease ' + String(held.id)
+                + ', no address yet) until '
+                + new Date(leaseClaimedAt(held) + PLACEHOLDER_GRACE_MS).toISOString(),
+            }, 409);
+          }
         }
       }
       if (!(await writeState(env, key, value))) {

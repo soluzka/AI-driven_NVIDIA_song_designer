@@ -8752,13 +8752,17 @@ setTimeout(step,400);
         // started later carries the same one. On a phone the fetch fails at once and this
         // does nothing.
         async function adoptLocalDeviceKey() {
-            if (deviceKey()) return;
+            const known = deviceKey();
             try {
                 const answer = await fetch('http://127.0.0.1:8091/api/device/key', { cache: 'no-store' });
                 if (!answer.ok) return;
                 const data = await answer.json();
                 const key = String((data && data.key) || '').trim();
-                if (!key) return;
+                if (!key || key === known) return;
+                // A stored key that no longer matches this machine is why a card refused
+                // this browser with "carrying a different one": it was paired once, and
+                // the key it kept was from then. The machine running the page is the one
+                // that decides, so its key replaces whatever was kept.
                 try { localStorage.setItem('deviceKey', key); } catch (err) {}
                 publishDeviceKey(key);
             } catch (err) {}
@@ -8952,9 +8956,10 @@ setTimeout(step,400);
                         handleDownloadError({
                             url: url,
                             error: shown
-                                ? 'The machine at ' + (err.origin || 'a tunnel') + ' refused this '
-                                  + 'browser\u2019s key, so it is carrying a different one. Press Pair '
-                                  + 'device and paste the key from the PC.'
+                                ? 'The machine at ' + (err.origin || 'a tunnel') + ' refused the key '
+                                  + 'this browser kept, so they disagree. On the PC, open the site '
+                                  + '(it reads the current key by itself) and press Pair device to '
+                                  + 'see it, then paste it on this device.'
                                 : 'This browser has no key yet, so ' + (err.origin || 'the machine')
                                   + ' had nothing to check. Press Pair device on the PC, copy its '
                                   + 'key, and paste it here.'

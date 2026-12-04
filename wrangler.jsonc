@@ -46,7 +46,11 @@
     // The pool's own Worker (pool-worker.js, wrangler.pool.jsonc). When it answers,
     // the site reads the GPU list from there and forwards every machine's
     // announcement to it; when it is down, the list in this Worker's KV is used.
-    "POOL_API": "https://song-pool.bpiersing.workers.dev"
+    "POOL_API": "https://song-pool.bpiersing.workers.dev",
+    // How long a run this Worker pushes serves before it ends so Kaggle uploads its
+    // Output: written into the generated cell as SONG_SERVE_MIN, which the boot reads.
+    // Empty means serve until stopped; a press can override it with ?serve=15.
+    "KAGGLE_SERVE_MIN": ""
   },
   "ai": {
     "binding": "AI"

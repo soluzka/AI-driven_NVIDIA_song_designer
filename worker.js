@@ -385,7 +385,7 @@ function kaggleAuth(env) {
 // The kernel is a plain script: a few lines that clone the repo and run the same
 // cell the Colab notebook runs, with the join key written in so the card adds
 // itself to the pool without anybody pasting an address.
-function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
+function gpuKernelScript(joinKey, codeDataset, weightsDataset, machineShape, serveMinutes) {
   // The boot exactly as version 16 saved it, which is the version that runs: its
   // pipeline dtype, its warm limit and its lyrics switch are what that run had, and
   // rewriting these lines is a different boot. Only the join key is substituted; a
@@ -408,6 +408,10 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     "script = os.path.join(CODE or '', 'public', 'song_gpu_offline.py')",
     "os.environ.setdefault('SONG_CODE', CODE or '')",
     "os.environ['SONG_JOIN_KEY'] = SONG_JOIN_KEY_HERE",
+    // How long this run serves before it ends so its Output can be pulled: the boot
+    // reads SONG_SERVE_MIN, and a pushed cell is the only place this Worker can set
+    // an environment variable for it. Empty means serve until stopped.
+    "os.environ['SONG_SERVE_MIN'] = SONG_SERVE_MIN_HERE",
     "os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')",
     'try:',
     '    import torch as _torch2',
@@ -444,14 +448,16 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset) {
     '',
     "runpy.run_path(script, run_name='__main__')",
     '',
-  ].join('\n').split('SONG_JOIN_KEY_HERE').join(JSON.stringify(joinKey || ''));
+  ].join('\n')
+    .split('SONG_JOIN_KEY_HERE').join(JSON.stringify(joinKey || ''))
+    .split('SONG_SERVE_MIN_HERE').join(JSON.stringify(String(serveMinutes || '')));
 }
 
 // The boot as a notebook with one cell, because this kernel's runs are the notebook
 // pipeline: the same Python that a script kernel would run, in the form that pipeline
 // can read.
-function gpuKernelNotebook(joinKey, codeDataset, weightsDataset, machineShape) {
-  const lines = gpuKernelScript(joinKey, codeDataset, weightsDataset).split('\n');
+function gpuKernelNotebook(joinKey, codeDataset, weightsDataset, machineShape, serveMinutes) {
+  const lines = gpuKernelScript(joinKey, codeDataset, weightsDataset, machineShape, serveMinutes).split('\n');
   return JSON.stringify({
     cells: [{
       // nbformat 4.5 wants an id: a save warned "Cell is missing an id field, this
@@ -608,7 +614,7 @@ async function kaggleQuota(auth) {
 // kernelExecutionType: SAVE_AND_RUN_ALL creates the version and boots it, while
 // QUICK_SAVE writes the version and queues nothing - which is how the editor's copy
 // is brought up to the current boot without spending a run.
-function kernelBody(auth, env, mode, force) {
+function kernelBody(auth, env, mode, force, serveMinutes) {
   const shape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
   const body = {
     slug: auth.handle + '/' + GPU_SLUG,
@@ -629,6 +635,7 @@ function kernelBody(auth, env, mode, force) {
       String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
       String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
       shape,
+      serveMinutes,
     ),
     language: 'python',
     kernelType: 'notebook',
@@ -807,12 +814,20 @@ async function startGpu(request, env, url) {
   // The version Kaggle lists is read back first. When its cell already is the boot
   // version 16 ran, nothing is pushed: a push writes another version, and that version
   // queues behind the one already waiting. The listed version is what a start means.
+  // A press can name the serve window: ?serve=15 makes that run end after fifteen
+  // minutes and upload its Output, which a pull then gets. Without one the
+  // deployment's KAGGLE_SERVE_MIN is used, and empty means serve until stopped.
+  const wantedServe = String(url.searchParams.get('serve') || '').trim();
+  const serveMinutes = /^\d+(\.\d+)?$/.test(wantedServe) && Number(wantedServe) > 0
+    ? wantedServe
+    : String(env.KAGGLE_SERVE_MIN || '').trim();
   const listedShape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
   const listedScript = gpuKernelScript(
     poolJoinKey(env),
     String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
     String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
     listedShape,
+    serveMinutes,
   );
   let listed = null;
   try {
@@ -852,7 +867,7 @@ async function startGpu(request, env, url) {
     let version = null;
     let said = '';
     if (!ready) {
-      const attempt = await pushKernel(auth, kernelBody(auth, env, 'QUICK_SAVE', false));
+      const attempt = await pushKernel(auth, kernelBody(auth, env, 'QUICK_SAVE', false, serveMinutes));
       said = attempt.said;
       if (!attempt.ok) {
         return json({
@@ -918,13 +933,14 @@ async function startGpu(request, env, url) {
   // One shape name, used twice: the API field and the notebook's own metadata, so a
   // run cannot ask for a T4 and then boot the notebook without it.
   const shape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
-  const body = kernelBody(auth, env, 'SAVE_AND_RUN_ALL', force);
+  const body = kernelBody(auth, env, 'SAVE_AND_RUN_ALL', force, serveMinutes);
 
   const intended = gpuKernelScript(
     poolJoinKey(env),
     String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
     String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
     shape,
+    serveMinutes,
   );
   let pushed = null;
   let said = '';

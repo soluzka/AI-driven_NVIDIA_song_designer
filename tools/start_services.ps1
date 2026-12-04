@@ -648,9 +648,7 @@ if ($NoTunnel) {
         $tunnelUrl = $liveAddress
     }
 
-    if (-not $tunnelUrl) {
-        Say 'tunnel: no address yet, see tunnel.log'
-    } elseif (-not (Test-TunnelHealth $tunnelUrl 4)) {
+    if ($tunnelUrl -and -not (Test-TunnelHealth $tunnelUrl 4)) {
         # Written down and published only when it answers: a name the edge cannot route is
         # exactly the failure this block exists to prevent, and putting it in
         # build\tunnel_url.txt would point the page and the pool at nothing.
@@ -676,7 +674,7 @@ if ($NoTunnel) {
                 Remove-Item $deadPayload -ErrorAction SilentlyContinue
             } catch { }
         }
-    } else {
+    } elseif ($tunnelUrl) {
         try { Set-Content -Path (Join-Path $root 'build\tunnel_url.txt') -Value $tunnelUrl -Encoding ascii } catch { }
         try { Set-Clipboard -Value $tunnelUrl } catch { }
         Say "tunnel: $tunnelUrl"

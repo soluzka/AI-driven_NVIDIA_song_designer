@@ -1188,45 +1188,24 @@ be checked first:
 Select-String -Path build\kaggle_pack\code\repo\public\song_gpu_offline.py -Pattern 'the video downloader'
 ```
 
-### The run to use: the whole boot in the notebook
+### The run to use: the GPU-starting cell in the notebook
 
-The start above writes a dozen lines that find `public/song_gpu_offline.py` in the code
-dataset and run it. When the run must be `song_gpu_offline.py` itself — the code you can
-read in the notebook, not a stub that looks it up — the cell *is* that file, with a
-short header above it that finds the code dataset and sets `SONG_CODE`, `SONG_JOIN_KEY`,
-`SONG_SERVE_MIN` and `SONG_WARM_LIMIT_MIN`. This rebuilds `build/fullpush` from the
-repo, deletes the kernel and pushes it again:
+The start above writes a dozen lines that find the boot in the code dataset and run it.
+When the run must be `public/song_gpu_cell.py` itself — the file written to be pasted
+into a notebook and run, which starts the GPU service and joins the pool — the cell *is*
+that file, with three lines above it that put the join key in the environment. This
+rebuilds `build/fullpush` from the repo, deletes the kernel and pushes it again:
 
 ```bash
 PY=song_service/.venv/Scripts/python.exe   # a python with json and the token, not the shell's stub
 "$PY" - <<'PY'
 import glob, json, os
 
-boot = open('public/song_gpu_offline.py', encoding='utf-8').read()
-header = '\n'.join([
-    'import os',
-    '',
-    '# The code dataset holds the ace-step source, the wheels and cloudflared.',
-    'CODE = None',
-    "for _base in ('/kaggle/input/song-gpu-code',",
-    "              '/kaggle/input/datasets/bob21savage/song-gpu-code'):",
-    "    if os.path.isfile(os.path.join(_base, 'public', 'song_gpu_offline.py')):",
-    '        CODE = _base',
-    '        break',
-    'if CODE is None:',
-    "    for _root, _dirs, _files in os.walk('/kaggle/input'):",
-    "        if 'song_gpu_offline.py' in _files and os.path.basename(_root) == 'public':",
-    '            CODE = os.path.dirname(_root)',
-    '            break',
-    "os.environ.setdefault('SONG_CODE', CODE or '')",
-    "os.environ['SONG_JOIN_KEY'] = 'genre_model.py'",
-    "os.environ['SONG_SERVE_MIN'] = ''",
-    "os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')",
-    '',
-    '# --- public/song_gpu_offline.py, exactly as the repo has it ---------------',
-    '',
-    '',
-])
+# The cell is the GPU-starting file itself: song_gpu_cell.py, the one written to be
+# pasted into a notebook and run. Only the join key goes above it, because the file
+# reads SONG_JOIN_KEY from the environment and the repo never carries the key.
+boot = open('public/song_gpu_cell.py', encoding='utf-8').read()
+header = 'import os' + chr(10) + "os.environ.setdefault('SONG_JOIN_KEY', 'genre_model.py')" + chr(10) + chr(10)
 
 cell = header + boot
 template = json.load(open(glob.glob('build/fullpush/*.ipynb')[0], encoding='utf-8'))
@@ -1252,9 +1231,9 @@ uv tool run --from kaggle --with six kaggle kernels delete -y bob21savage/song-g
 uv tool run --from kaggle --with six kaggle kernels push -p build/fullpush
 uv tool run --from kaggle --with six kaggle kernels status bob21savage/song-gpu-pool
 
-# version 1 and nothing else: /1 pulls the boot, /2 has to answer "not found"
+# version 1 and nothing else: /1 pulls the cell, /2 has to answer "not found"
 uv tool run --from kaggle --with six kaggle kernels pull bob21savage/song-gpu-pool/1 -p build/verify_v1 -m
-uv tool run --from kaggle --with six kaggle kernels pull bob21savage/song-gpu-pool/2 -p build/verify_v2 -m
+uv tool run --from kaggle --with six kaggle kernels pull bob21savage/song-gpu-pool/2 -p build/verify_v2 -m || echo "version 2: not there, which is what this wants"
 ```
 
 Pressing Start on the site pushes the Worker's own cell, not this one: on a fresh kernel
@@ -1270,10 +1249,10 @@ card; `kernels status` is what says whether there is anything to read yet.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1039` — the whole boot in one cell — so run it
-whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
-notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
-`cloudflared`.
+kernel. The rebuild prints `cell lines: 454` — the whole boot in one cell — so run it
+whenever `public/song_gpu_cell.py` changes: this form freezes the cell in the
+notebook, while the code dataset still supplies `ace-step`, the wheels and the weights for
+the datasets route.
 
 **Limits:** one start per thirty minutes (the `gpu:started_at` timestamp lives in the
 **pool** Worker's KV at `/state/gpu:started_at`, because the site's own KV runs out of

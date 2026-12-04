@@ -8720,6 +8720,25 @@ setTimeout(step,400);
             return key ? { 'x-device-key': key } : {};
         }
 
+        // A card started from this page carries no key of its own: build/ is not in the
+        // code dataset, so the boot invents one that only its own loopback can read and a
+        // browser paired with the PC is refused. The key exists only in a browser, so the
+        // browser is what sends it to the Worker, which writes it into every cell it
+        // pushes - the same hand-off the README cell does by hand. Best effort: a page
+        // that cannot publish still plays on the PC, and the boot says so in its log.
+        function publishDeviceKey(key) {
+            if (!key) return;
+            try {
+                fetch('/api/gpu/device-key', {
+                    method: 'POST',
+                    headers: Object.assign({ 'Content-Type': 'application/json' }, { 'x-device-key': key }),
+                    body: JSON.stringify({ key: key }),
+                    keepalive: true
+                }).catch(function () {});
+            } catch (err) {}
+        }
+        publishDeviceKey(deviceKey());
+
         // A video element and a download link cannot send a header, so the link they
         // get carries a signed token instead: one /pc path, one target link, one
         // expiry. The key itself is only ever sent, in a header, to mint it. An
@@ -8775,6 +8794,7 @@ setTimeout(step,400);
             }
             if (key) {
                 try { localStorage.setItem('deviceKey', key); } catch (err) {}
+                publishDeviceKey(key);
                 window.prompt('This device is authorised. Copy this key to pair another one:', key);
                 return;
             }
@@ -8782,6 +8802,7 @@ setTimeout(step,400);
                 + 'On the PC: open the site there, press “Pair device” in the top bar, and copy the key.');
             if (!typed || !typed.trim()) return;
             try { localStorage.setItem('deviceKey', typed.trim()); } catch (err) {}
+            publishDeviceKey(typed.trim());
             if (window.showToast) {
                 showToast('success', 'Device authorised', 'Playback and downloads now work on this device.');
             }

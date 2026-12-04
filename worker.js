@@ -325,7 +325,7 @@ export default {
     }
 
     if (url.pathname === '/api/gpu/start' || url.pathname === '/api/gpu/status'
-        || url.pathname === '/api/gpu/stage') {
+        || url.pathname === '/api/gpu/stage' || url.pathname === '/api/gpu/device-key') {
       return startGpu(request, env, url);
     }
 
@@ -385,7 +385,7 @@ function kaggleAuth(env) {
 // The kernel is a plain script: a few lines that clone the repo and run the same
 // cell the Colab notebook runs, with the join key written in so the card adds
 // itself to the pool without anybody pasting an address.
-function gpuKernelScript(joinKey, codeDataset, weightsDataset, machineShape, serveMinutes) {
+function gpuKernelScript(joinKey, codeDataset, weightsDataset, machineShape, serveMinutes, deviceKey) {
   // The boot exactly as version 16 saved it, which is the version that runs: its
   // pipeline dtype, its warm limit and its lyrics switch are what that run had, and
   // rewriting these lines is a different boot. Only the join key is substituted; a
@@ -412,6 +412,12 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset, machineShape, ser
     // reads SONG_SERVE_MIN, and a pushed cell is the only place this Worker can set
     // an environment variable for it. Empty means serve until stopped.
     "os.environ['SONG_SERVE_MIN'] = SONG_SERVE_MIN_HERE",
+    // The device key the boot hands to the service. A card has no build/device_key, so
+    // without this it made its own and refused every browser paired with the PC - the
+    // same hand-off the README cell does, here written in by the Worker because a card
+    // started from the page never passes through the README. Empty when no browser has
+    // published one yet, which the boot reports rather than failing on.
+    "os.environ['SONG_DEVICE_KEY'] = SONG_DEVICE_KEY_HERE",
     "os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')",
     'try:',
     '    import torch as _torch2',
@@ -442,14 +448,15 @@ function gpuKernelScript(joinKey, codeDataset, weightsDataset, machineShape, ser
     '',
   ].join('\n')
     .split('SONG_JOIN_KEY_HERE').join(JSON.stringify(joinKey || ''))
+    .split('SONG_DEVICE_KEY_HERE').join(JSON.stringify(String(deviceKey || '')))
     .split('SONG_SERVE_MIN_HERE').join(JSON.stringify(String(serveMinutes || '')));
 }
 
 // The boot as a notebook with one cell, because this kernel's runs are the notebook
 // pipeline: the same Python that a script kernel would run, in the form that pipeline
 // can read.
-function gpuKernelNotebook(joinKey, codeDataset, weightsDataset, machineShape, serveMinutes) {
-  const lines = gpuKernelScript(joinKey, codeDataset, weightsDataset, machineShape, serveMinutes).split('\n');
+function gpuKernelNotebook(joinKey, codeDataset, weightsDataset, machineShape, serveMinutes, deviceKey) {
+  const lines = gpuKernelScript(joinKey, codeDataset, weightsDataset, machineShape, serveMinutes, deviceKey).split('\n');
   return JSON.stringify({
     cells: [{
       // nbformat 4.5 wants an id: a save warned "Cell is missing an id field, this
@@ -608,7 +615,7 @@ async function kaggleQuota(auth) {
 // kernelExecutionType: SAVE_AND_RUN_ALL creates the version and boots it, while
 // QUICK_SAVE writes the version and queues nothing - which is how the editor's copy
 // is brought up to the current boot without spending a run.
-function kernelBody(auth, env, mode, force, serveMinutes) {
+function kernelBody(auth, env, mode, force, serveMinutes, deviceKey) {
   // Empty by default: a pinned shape waits for that shape and the run sits in QUEUED.
   const shape = String(env.KAGGLE_MACHINE_SHAPE || '').trim();
   const body = {
@@ -631,6 +638,7 @@ function kernelBody(auth, env, mode, force, serveMinutes) {
       String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
       shape,
       serveMinutes,
+      deviceKey,
     ),
     language: 'python',
     kernelType: 'notebook',
@@ -734,6 +742,11 @@ async function startGpu(request, env, url) {
       return null;
     }
   };
+  // The key a card started from this page has to use, so a browser paired with the PC
+  // is accepted there too. It is published by the browser (that is the only place it
+  // exists) and written into every cell pushed from here; empty until one has, which
+  // the boot reports as a card that will refuse a paired browser.
+  const cellDeviceKey = async () => String((await recall('gpu:device_key')) || '');
   // The last run as Kaggle sees it, plus this deployment's own record of the press.
   // A press whose run never got a card is refunded here: the stored start is
   // cleared, so neither the thirty-minute cooldown nor the ninety-minute boot
@@ -793,6 +806,31 @@ async function startGpu(request, env, url) {
       return json({ error: String((err && (err.stack || err.message)) || err).slice(0, 400) }, 500);
     }
   }
+  // The browser's device key, so the cell this Worker pushes carries it: a card started
+  // from the page has no build/device_key, and the one it invents is unreadable from
+  // outside itself, so a paired browser was refused every song that card served.
+  if (url.pathname === '/api/gpu/device-key') {
+    try {
+      if (request.method === 'GET') return json({ stored: Boolean(await cellDeviceKey()) });
+      if (request.method !== 'POST') return json({ error: 'POST or GET only' }, 405);
+      // Only this site may publish it: a stranger's page would need the Origin it cannot
+      // set, and the header has to match the body, so a guessed key writes nothing.
+      if (String(request.headers.get('origin') || '') !== url.origin) {
+        return json({ error: 'publish the key from the site itself' }, 403);
+      }
+      let body = null;
+      try { body = await request.json(); } catch (err) { body = null; }
+      const key = String((body && body.key) || '').trim();
+      if (!/^[0-9a-f]{32}$/i.test(key)) return json({ error: 'that is not a device key' }, 400);
+      if (String(request.headers.get('x-device-key') || '').trim() !== key) {
+        return json({ error: 'the header and the key do not match' }, 403);
+      }
+      return json({ ok: await remember('gpu:device_key', key) });
+    } catch (err) {
+      return json({ error: String((err && (err.stack || err.message)) || err).slice(0, 400) }, 500);
+    }
+  }
+
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
 
   if (!auth || !auth.user) {
@@ -843,12 +881,14 @@ async function startGpu(request, env, url) {
     ? wantedServe
     : String(env.KAGGLE_SERVE_MIN || '').trim();
   const listedShape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
+  const carriedKey = await cellDeviceKey();
   const listedScript = gpuKernelScript(
     poolJoinKey(env),
     String(env.KAGGLE_CODE_DATASET || (auth.handle + '/song-gpu-code')).trim(),
     String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
     listedShape,
     serveMinutes,
+    carriedKey,
   );
   let listed = null;
   try {
@@ -888,7 +928,7 @@ async function startGpu(request, env, url) {
     let version = null;
     let said = '';
     if (!ready) {
-      const attempt = await pushKernel(auth, kernelBody(auth, env, 'QUICK_SAVE', false, serveMinutes));
+      const attempt = await pushKernel(auth, kernelBody(auth, env, 'QUICK_SAVE', false, serveMinutes, carriedKey));
       said = attempt.said;
       if (!attempt.ok) {
         return json({
@@ -955,7 +995,7 @@ async function startGpu(request, env, url) {
   // run cannot ask for one card and then boot the notebook without it. Unset means no
   // pin at all, which is the form that starts instead of waiting in the queue.
   const shape = String(env.KAGGLE_MACHINE_SHAPE || '').trim();
-  const body = kernelBody(auth, env, 'SAVE_AND_RUN_ALL', force, serveMinutes);
+  const body = kernelBody(auth, env, 'SAVE_AND_RUN_ALL', force, serveMinutes, carriedKey);
 
   const intended = gpuKernelScript(
     poolJoinKey(env),
@@ -963,6 +1003,7 @@ async function startGpu(request, env, url) {
     String(env.KAGGLE_WEIGHTS_DATASET || (auth.handle + '/song-gpu-weights')).trim(),
     shape,
     serveMinutes,
+    carriedKey,
   );
   let pushed = null;
   let said = '';

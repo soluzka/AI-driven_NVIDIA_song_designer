@@ -441,6 +441,9 @@ def write_lease():
 def keep_lease():
     while True:
         time.sleep(LEASE_RENEW_S)
+        lost = published_elsewhere()
+        if lost:
+            lose_the_card(lost)
         if not live_url['value'] and time.time() - BOOT_STARTED > LEASE_URL_GRACE_S:
             # A boot that never reached its tunnel cannot serve, and renewing anyway keeps
             # every other run standing down on a lease the site cannot reach: a run that
@@ -468,6 +471,37 @@ def stand_down(holder=''):
         '- this run stands down', flush=True)
     stage('lease', 'stood down: %s owns the card' % (holder or 'another run'))
     raise SystemExit(0)
+
+
+def published_elsewhere():
+    """The lease, when a different card has published a URL and so owns the pool.
+
+    A lease with no URL is a boot in progress, and two of those can overlap: the pool
+    lets one be replaced while it is still a placeholder, because the one that broke
+    last time renews for ever. The card that reaches its tunnel first owns the pool, so
+    any other boot reads this as its cue to stop instead of serving a second card.
+    """
+    held = read_state('gpu:lease') or {}
+    if (isinstance(held, dict) and held.get('id') and held.get('id') != LEASE_ID
+            and str(held.get('url') or '').strip()
+            and float(held.get('expires') or 0) > time.time() * 1000):
+        return held
+    return None
+
+
+def lose_the_card(held):
+    """End this run: another boot published its tunnel first, so only it serves.
+
+    os._exit rather than SystemExit: the lease thread is a daemon, and a raise here
+    would end only the thread and leave the service behind a tunnel the pool does not
+    point at - the exact second card this is meant to prevent.
+    """
+    say('lease:', held.get('id'), 'published', held.get('url'),
+        'first - this run stands down instead of serving', flush=True)
+    stage('lease', 'stood down: %s published a tunnel first' % held.get('id'))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
 
 
 def claim_lease(attempts=4):
@@ -1178,6 +1212,11 @@ else:
             continue
         reached = True
         tell_pool(url, join_key)
+        # The pool may have refused the join because another boot published first: the
+        # lease says so, and this run stops before it serves a second card.
+        other = published_elsewhere()
+        if other:
+            lose_the_card(other)
         # Started whether or not the first post landed: it is the same address, and a
         # refused post is exactly the case the repeat exists to repair.
         keep_joined(url, join_key)
@@ -1203,6 +1242,9 @@ if serve_until:
         % serve_minutes)
 while True:
     time.sleep(60)
+    lost = published_elsewhere()
+    if lost:
+        lose_the_card(lost)
     if proc.poll() is not None:
         say('the song service exited; nothing left to serve')
         break

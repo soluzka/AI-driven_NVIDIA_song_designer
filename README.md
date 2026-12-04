@@ -1269,7 +1269,7 @@ the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1225` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1267` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
@@ -1345,10 +1345,19 @@ What the three sides do:
   `already: true` and nothing is pushed, so no second session is asked for.
 - **Pool** (`pool-worker.js`): a `gpu:lease` write from a different id while a lease
   **with a URL** is live is refused with `409`, so a duplicate cannot take the card by
-  writing over a card the site can reach. A live lease with **no URL** is a placeholder:
-  any boot may claim over it, and the first card to reach its tunnel takes it through
-  `/join`. A card that stops renewing goes stale after one TTL and the next press starts
-  a fresh one.
+  writing over a card the site can reach. A live lease with **no URL** is a placeholder —
+  a boot that has claimed but not published its tunnel — and it stays exclusive to its
+  own id for ten minutes, so two boots cannot both take the pool while neither has an
+  address. Past that the placeholder is a boot that broke, and the next claim replaces
+  it. `/join` lets the card that reaches its tunnel take a placeholder, whatever its age.
+  A card that stops renewing goes stale after one TTL and the next press starts a fresh
+  one.
+- **The loser stands down** (`song_gpu_offline.py`): while a boot is still holding a
+  placeholder, another boot can be allowed to claim over it, so the lease alone no longer
+  proves ownership. Every renewal, the join and each tick of the serve loop read the
+  lease: when a different id has published a URL, this run records
+  `lease stood down: … published a tunnel first` and exits, so only the card the pool
+  points at keeps serving.
 
 There is no serving window by default: `SONG_SERVE_MIN` unset means serve until stopped,
 and `?serve=8` asks for the diagnostic run that uploads its log and gives the card back.

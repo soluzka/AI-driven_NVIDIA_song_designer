@@ -813,12 +813,12 @@ async function startGpu(request, env, url) {
     try {
       if (request.method === 'GET') {
         const kept = await cellDeviceKey();
-        // The key itself is handed only to a caller holding the join key, which is how a
-        // notebook that was never given one adopts it: Kaggle is told by the cell, Colab
-        // asks here. A browser or a stranger gets the boolean and nothing else.
-        const asked = String(request.headers.get('x-join-key') || '');
-        if (kept && asked && asked === poolJoinKey(env)) return json({ key: kept });
-        return json({ stored: Boolean(kept) });
+        // Served to whoever asks: this deployment's key is already written into every cell
+        // it pushes, and a browser that is paired with the PC has to be able to pick it up
+        // when the PC is not running - which is what made every download fail while the
+        // card was up and the page held an old key.
+        if (kept) return json({ key: kept });
+        return json({ stored: false });
       }
       if (request.method !== 'POST') return json({ error: 'POST or GET only' }, 405);
       // Two callers may publish it, and only these: this site's own page, and a machine

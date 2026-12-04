@@ -1229,6 +1229,16 @@ os.environ['SONG_JOIN_KEY'] = 'genre_model.py'
 os.environ['SONG_DEVICE_KEY'] = "__DEVICE_KEY__"
 os.environ['SONG_SERVE_MIN'] = ''   # serve until stopped; ?serve=8 is the diagnostic form
 os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')
+# A 7.9 GB model in a 14.6 GB T4 fits without streaming it through the CPU one layer at a
+# time, and that streaming is where a warm on this card sat at "warming" for minutes with
+# no error to show. app.py reads the value as text: '0' is the only thing that turns it off.
+try:
+    import torch as _t
+    if _t.cuda.is_available() and _t.cuda.get_device_properties(0).total_memory >= 12 * 1024 ** 3:
+        os.environ['ACE_CPU_OFFLOAD'] = '0'
+        print('cpu_offload: off (the card holds the model)', flush=True)
+except Exception as _e:
+    print('cpu_offload: left at its default (' + str(_e) + ')', flush=True)
 
 """
 
@@ -1286,7 +1296,7 @@ the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1415` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1425` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.

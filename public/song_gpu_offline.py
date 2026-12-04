@@ -419,6 +419,22 @@ if not weights and os.path.isdir(weights_mount):
         if name.lower().startswith('ace-step'):
             weights = os.path.join(packed_weights, name)
             break
+if weights and not os.path.isdir(persisted) and not weights.startswith(WORK):
+    # Session options -> Persistence -> Files keeps /kaggle/working between
+    # sessions, and this copy is what makes that persistence mean anything: made
+    # once, the next session finds it at `persisted` and skips the 10.59 GiB add
+    # of the dataset. It is only made when the disk has room for it, so it cannot
+    # fill the working disk and take the service down with it.
+    room = free_gb(WORK)
+    if room >= 10:
+        say('copying the model into %s (%.1f GB free)' % (persisted, room))
+        try:
+            shutil.copytree(weights, persisted)
+            say('the model is copied:', persisted, flush=True)
+        except (OSError, shutil.Error) as exc:
+            say('the copy did not finish:', exc, flush=True)
+    else:
+        say('not copying the model into %s: %.1f GB free' % (persisted, room))
 if not weights and NETWORK:
     # Nothing mounted to read, but this kernel can still fetch: the dataset is the
     # offline path, not the only one. install.py is what a PC runs, so the versions it

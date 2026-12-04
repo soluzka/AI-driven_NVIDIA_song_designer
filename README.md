@@ -1230,6 +1230,17 @@ notebook = {
     'nbformat': 4,
     'nbformat_minor': 5,
 }
+# The notebook's own kaggle block is what asks Kaggle for a card, and it is copied
+# from the template: the version that sat in QUEUED carried isGpuEnabled false with an
+# accelerator named beside it - a GPU-named notebook that never asks for the GPU. Say
+# yes here, and name no card, so whichever free one Kaggle has is taken.
+kaggle_meta = notebook['metadata'].setdefault('kaggle', {})
+kaggle_meta['isGpuEnabled'] = True
+kaggle_meta['isInternetEnabled'] = True
+kaggle_meta.setdefault('language', 'python')
+kaggle_meta.setdefault('sourceType', 'notebook')
+kaggle_meta.pop('accelerator', None)
+
 json.dump(notebook, open('build/fullpush/song-gpu-pool.ipynb', 'w', encoding='utf-8'), indent=1)
 
 meta = json.load(open('build/fullpush/kernel-metadata.json', encoding='utf-8'))

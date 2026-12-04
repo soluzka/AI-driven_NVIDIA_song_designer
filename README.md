@@ -1192,22 +1192,72 @@ Select-String -Path build\kaggle_pack\code\repo\public\song_gpu_offline.py -Patt
 
 The start above writes a dozen lines that find `public/song_gpu_offline.py` in the code
 dataset and run it. When the run must be `song_gpu_offline.py` itself — the code you can
-read in the notebook, not a stub that looks it up — the push folder holds one cell that
-*is* that file, with a short header above it (find the code dataset, set `SONG_CODE`,
-`SONG_JOIN_KEY`, `SONG_SERVE_MIN`, `SONG_WARM_LIMIT_MIN`). Delete the old kernel, then
-push the folder:
+read in the notebook, not a stub that looks it up — the cell *is* that file, with a
+short header above it that finds the code dataset and sets `SONG_CODE`, `SONG_JOIN_KEY`,
+`SONG_SERVE_MIN` and `SONG_WARM_LIMIT_MIN`. This rebuilds `build/fullpush` from the
+repo, deletes the kernel and pushes it again:
 
-```powershell
+```bash
+python - <<'PY'
+import glob, json, os
+
+boot = open('public/song_gpu_offline.py', encoding='utf-8').read()
+header = '\n'.join([
+    'import os',
+    '',
+    '# The code dataset holds the ace-step source, the wheels and cloudflared.',
+    'CODE = None',
+    "for _base in ('/kaggle/input/song-gpu-code',",
+    "              '/kaggle/input/datasets/bob21savage/song-gpu-code'):",
+    "    if os.path.isfile(os.path.join(_base, 'public', 'song_gpu_offline.py')):",
+    '        CODE = _base',
+    '        break',
+    'if CODE is None:',
+    "    for _root, _dirs, _files in os.walk('/kaggle/input'):",
+    "        if 'song_gpu_offline.py' in _files and os.path.basename(_root) == 'public':",
+    '            CODE = os.path.dirname(_root)',
+    '            break',
+    "os.environ.setdefault('SONG_CODE', CODE or '')",
+    "os.environ['SONG_JOIN_KEY'] = 'genre_model.py'",
+    "os.environ['SONG_SERVE_MIN'] = ''",
+    "os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')",
+    '',
+    '# --- public/song_gpu_offline.py, exactly as the repo has it ---------------',
+    '',
+    '',
+])
+
+cell = header + boot
+template = json.load(open(glob.glob('build/fullpush/*.ipynb')[0], encoding='utf-8'))
+notebook = {
+    'cells': [{'id': 'boot', 'cell_type': 'code', 'execution_count': None,
+               'metadata': {}, 'outputs': [], 'source': cell}],
+    'metadata': template['metadata'],
+    'nbformat': 4,
+    'nbformat_minor': 5,
+}
+json.dump(notebook, open('build/fullpush/song-gpu-pool.ipynb', 'w', encoding='utf-8'), indent=1)
+
+meta = json.load(open('build/fullpush/kernel-metadata.json', encoding='utf-8'))
+meta.pop('id_no', None)   # a deleted kernel's number makes push answer 'not found'
+meta['code_file'] = 'song-gpu-pool.ipynb'
+json.dump(meta, open('build/fullpush/kernel-metadata.json', 'w', encoding='utf-8'), indent=2)
+print('cell lines:', len(cell.splitlines()), '| datasets:', meta['dataset_sources'])
+PY
+
+export KAGGLE_USERNAME=$(python -c "import json;print(json.load(open('build/kaggle.json'))['username'])")
+export KAGGLE_API_TOKEN=$(python -c "import json;print(json.load(open('build/kaggle.json'))['key'])")
 uv tool run --from kaggle --with six kaggle kernels delete -y bob21savage/song-gpu-pool
-uv tool run --from kaggle --with six kaggle kernels push -p build\fullpush
+uv tool run --from kaggle --with six kaggle kernels push -p build/fullpush
 uv tool run --from kaggle --with six kaggle kernels status bob21savage/song-gpu-pool
 ```
 
-`build\fullpush\kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
+`build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. `build\fullpush\song-gpu-pool.ipynb` holds the 979-line cell, so regenerate it
-whenever `public/song_gpu_offline.py` changes — this form freezes the boot in the
-notebook, while the code dataset still supplies `ace-step`, the wheels and the weights.
+kernel. The rebuild prints `cell lines: 978` — the whole boot in one cell — so run it
+whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
+notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
+`cloudflared`.
 
 **Limits:** one start per thirty minutes (the `gpu:started_at` timestamp lives in the
 **pool** Worker's KV at `/state/gpu:started_at`, because the site's own KV runs out of

@@ -462,43 +462,60 @@ claim_lease()
 # A dataset missing repo/ or the cloudflared binary used to surface only after the
 # 10 GB copy, as "no cloudflared binary next to the repo" or a failed import. Both are
 # known right here, so they are checked and said out loud before anything is copied.
-# The datasets are added to a session while it starts, so the check re-reads the mount
-# for PREFLIGHT_WAIT_S before it gives up rather than failing on a mount mid-add.
+# It does not fail fast at the cost of a slow session: for the first
+# PREFLIGHT_WAIT_S seconds a missing mount is reported, then the check waits like
+# await_mount always did, up to PREFLIGHT_GIVE_UP_MIN, and only then exits. Kaggle adds
+# a dataset to a session while it starts, and a mount two minutes late is normal.
 PREFLIGHT_WAIT_S = int(os.environ.get('SONG_PREFLIGHT_WAIT_S') or 120)
+PREFLIGHT_GIVE_UP_MIN = int(os.environ.get('SONG_PREFLIGHT_GIVE_UP_MIN') or 20)
+
+
+def preflight_probe(root):
+    """(repo path, cloudflared path): the two things the copy cannot start without."""
+    repo = mount('repo', root)
+    binary = ''
+    if repo:
+        code_root = os.path.dirname(repo)
+        loose = os.path.join(code_root, 'cloudflared-linux-amd64')
+        packed = os.path.join(code_root, 'cloudflared.zip')
+        if os.path.isfile(loose):
+            binary = loose
+        elif os.path.isfile(packed):
+            binary = packed
+    return repo, binary
 
 
 def preflight(root='/kaggle/input'):
-    deadline = time.time() + PREFLIGHT_WAIT_S
+    started = time.time()
+    quick = started + PREFLIGHT_WAIT_S
+    hard = started + PREFLIGHT_GIVE_UP_MIN * 60
+    waited_long = False
     while True:
-        repo = mount('repo', root)
-        code_root = os.path.dirname(repo) if repo else ''
-        binary = ''
-        if code_root:
-            loose = os.path.join(code_root, 'cloudflared-linux-amd64')
-            packed = os.path.join(code_root, 'cloudflared.zip')
-            if os.path.isfile(loose):
-                binary = loose
-            elif os.path.isfile(packed):
-                binary = packed
+        repo, binary = preflight_probe(root)
         if repo and binary:
             say('preflight repo:', repo, '(%d entries)' % len(os.listdir(repo)))
             say('preflight cloudflared:', binary,
                 '(%d MB%s)' % (os.path.getsize(binary) // 1048576,
                                 ', a zip the boot unpacks' if binary.endswith('.zip') else ''))
             return
-        missing = []
-        if not repo:
-            missing.append('repo/')
-        if not binary:
-            missing.append('cloudflared-linux-amd64 or cloudflared.zip')
-        if time.time() >= deadline:
+        if time.time() >= hard:
             held = (sorted(os.listdir(root))[:10] if os.path.isdir(root)
                     else 'nothing, there is no ' + root)
-            raise SystemExit('preflight: the code dataset is missing %s after %ds; %s holds %s. '
+            say('preflight repo:', repo or 'not mounted')
+            say('preflight cloudflared:', binary or 'not mounted')
+            raise SystemExit('preflight: %s not found after %.0f minutes; %s holds %s. '
                              'Nothing was copied and no model was loaded.'
-                             % (', '.join(missing), PREFLIGHT_WAIT_S, root, held))
-        say('preflight: still waiting for %s (%.0fs left)'
-            % (' and '.join(missing), deadline - time.time()))
+                             % ('repo/' if not repo else 'cloudflared',
+                                (time.time() - started) / 60.0, root, held))
+        if not waited_long and time.time() >= quick:
+            say('preflight: repo/ or cloudflared is not mounted yet; waiting for the '
+                'dataset like await_mount does, up to %d minutes' % PREFLIGHT_GIVE_UP_MIN)
+            waited_long = True
+        elif not waited_long:
+            say('preflight: waiting for %s (%.0fs before falling back to the long wait)'
+                % (', '.join(n for n, path in (('repo/', repo),
+                                               ('cloudflared', binary)) if not path),
+                   quick - time.time()))
         time.sleep(5)
 
 

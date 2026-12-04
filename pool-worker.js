@@ -267,7 +267,11 @@ async function livingPool(env) {
 // when a write actually lands, and before this key existed its probe was refused here
 // and fell through to the site KV that is out of writes, so the guard switched itself
 // off on every press.
-const STATE_KEYS = new Set(['gpu:started_at', 'gpu:joined_at', 'gpu:guard_at', 'site:endpoint']);
+const STATE_KEYS = new Set(['gpu:started_at', 'gpu:joined_at', 'gpu:guard_at', 'site:endpoint', 'gpu:lease']);
+// The lease: which card is serving. The boot claims it and renews it on the 120-second
+// re-post it already sends, so a healthy card holds it for hours and a card that stops
+// answering lets it lapse. Three missed re-posts and the card is stale.
+const LEASE_TTL_MS = 6 * 60 * 1000;
 const STATE_PREFIX = '/state/';
 
 async function readState(env, key) {
@@ -525,6 +529,23 @@ export default {
       }
       const value = String((body && body.url) || '').trim().replace(/\/+$/, '');
       if (!/^https?:\/\/[^\s]+$/i.test(value)) return json({ error: 'Not an http(s) address.' }, 400);
+
+      // A join renews the lease as well, because every boot that serves calls this
+      // endpoint every 120 seconds already. The id is the boot's own, so a duplicate
+      // that joins cannot take the lease away from the card that was there first.
+      const leaseId = String((body && body.lease) || '').slice(0, 60);
+      if (leaseId) {
+        const held = await readState(env, 'gpu:lease');
+        let current = null;
+        try { current = JSON.parse(String(held || 'null')); } catch (err) { current = null; }
+        const live = current && Number(current.expires) > Date.now();
+        const same = live && current.id === leaseId;
+        if (!live || same) {
+          await writeState(env, 'gpu:lease', JSON.stringify({
+            id: leaseId, url: value, expires: Date.now() + LEASE_TTL_MS,
+          }));
+        }
+      }
 
       const note = String(body.note || '').slice(0, 80);
       const pool = await readPool(env);

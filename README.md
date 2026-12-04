@@ -1216,7 +1216,7 @@ if not CODE:
                  if 'song_gpu_offline.py' in f and os.path.basename(r) == 'public'), '')
 os.environ.setdefault('SONG_CODE', CODE)
 os.environ['SONG_JOIN_KEY'] = 'genre_model.py'
-os.environ['SONG_SERVE_MIN'] = '8'
+os.environ['SONG_SERVE_MIN'] = ''   # serve until stopped; ?serve=8 is the diagnostic form
 os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')
 
 """
@@ -1258,19 +1258,31 @@ the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1034` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1081` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
 
 #### Why a push sits in QUEUED
 
-Kaggle allows **two batch GPU sessions** per account. With both held, every push comes
-back `QUEUED` and `kaggle kernels logs` stays empty until a slot frees. A run holds its
-slot until it ends, which is what the 8-minute serving window is for: `SONG_SERVE_MIN`
-defaults to 8 in the boot, the header above sets it, and `worker.js` falls back to it
-too (`?serve=0` asks for serve-until-stopped). **Deleting the kernel does not free a
-session** — the run keeps its slot until it ends on its own.
+Kaggle allows **two batch GPU sessions** per account, and a press that arrives while one
+is already serving would spend the second on a duplicate. So the pool keeps a lease, and
+the start route pushes nothing while it is live.
+
+- `gpu:lease` in the pool Worker holds `{id, url, expires}`. The boot claims it as soon as
+  it has a card and renews it on the 120-second re-post it already sends, so a healthy
+  card holds the lease for as long as it serves.
+- The start route reads the lease first: a live one is answered with its URL and nothing
+  is pushed, so no second session is asked for.
+- A run that starts anyway checks the lease before the 10 GB copy and exits if another
+  live id owns the card.
+- A card that stops answering stops renewing; the lease goes stale after 6 minutes and the
+  next press starts a fresh card.
+
+There is no serving window by default — `SONG_SERVE_MIN` unset means serve until stopped,
+and `?serve=8` asks for the diagnostic run that uploads its log and gives the card back.
+Deleting a kernel still does not free its session; the lease is what keeps a second one
+from being started in the first place.
 
 #### The deploy commands (and what a kernel push needs)
 

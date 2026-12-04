@@ -179,7 +179,7 @@ def tell_pool(url, join_key):
     prints only the status, so that block reads exactly like a wrong key - hence the
     browser-shaped user-agent.
     """
-    payload = ('{"url":"' + url + '"}').encode()
+    payload = json.dumps({'url': url, 'lease': LEASE_ID}).encode()
     told = False
     for target, header in POOL_TARGETS:
         request = urllib.request.Request(target, data=payload, headers={
@@ -382,6 +382,53 @@ if not CODE or not os.path.isdir(CODE):
 if not CODE or not os.path.isdir(CODE):
     raise SystemExit('no mounted repository: expected /kaggle/input/<code dataset>/repo or '
                      'repo.zip. Run tools\\kaggle_pack.ps1 and attach song-gpu-code to the kernel.')
+# --- the lease: one card serves, a duplicate stands down ---------------------
+# The pool keeps gpu:lease = {"id", "url", "expires"}. A run that starts while another
+# live lease owns the card exits here, before the 10 GB copy, so a stray press cannot
+# spend the account's second GPU session on a duplicate. This boot claims its own lease
+# as soon as it has the card, and every 120-second re-post in keep_joined renews it, so
+# a healthy machine holds the card for hours and a dead one lets the lease lapse.
+LEASE_ID = '%d-%04x' % (int(time.time()), int.from_bytes(os.urandom(2), 'big'))
+LEASE_TTL_S = 360            # three re-posts of grace before the lease is stale
+LEASE_URL = 'https://song-pool.bpiersing.workers.dev/state/gpu:lease'
+LEASE_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+            '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+
+
+def read_lease():
+    try:
+        with urllib.request.urlopen(LEASE_URL, timeout=10) as answer:
+            raw = json.loads(answer.read(4000).decode('utf-8', 'replace'))
+        return json.loads(raw.get('value') or 'null') or {}
+    except Exception:
+        return {}
+
+
+def claim_lease():
+    other = read_lease()
+    if (other.get('id') and other.get('id') != LEASE_ID
+            and float(other.get('expires') or 0) > time.time() * 1000):
+        say('another card is serving this pool:', other.get('url') or other.get('id'),
+            '- this run stands down', flush=True)
+        stage('lease', 'stood down: %s owns the card' % other.get('id'))
+        raise SystemExit(0)
+    claim = {'id': LEASE_ID, 'url': '',
+             'expires': int((time.time() + LEASE_TTL_S) * 1000)}
+    try:
+        request = urllib.request.Request(
+            LEASE_URL, data=json.dumps({'value': json.dumps(claim)}).encode(),
+            headers={'content-type': 'application/json', 'user-agent': LEASE_UA,
+                     'x-join-key': join_key})
+        with urllib.request.urlopen(request, timeout=15) as answer:
+            answer.read(200)
+        say('lease:', LEASE_ID, 'claimed; the re-post renews it every', 120, 'seconds',
+            flush=True)
+    except Exception as exc:
+        say('lease: could not claim (%s) - this card serves anyway' % exc, flush=True)
+
+
+claim_lease()
+
 # /kaggle/input is read-only, and the service writes inside its own tree (the wav it
 # renders, and the weights folder on a machine that has to fetch them), so the
 # repository is copied into the working directory and everything runs from the copy.
@@ -1000,12 +1047,12 @@ stage('serving', '%s behind %s' % (PORT, url))
 # Kaggle uploads a session's Output only when it ends - so a card runs until it is
 # stopped, not until the boot is done. SONG_SERVE_MIN makes a run end by itself: it
 # serves that many minutes, breaks, the session finishes and its boot.log and
-# boot.jsonl upload, which is what `kaggle kernels output` then gets. Eight minutes
-# when it is not set, because a session that never ends never gives its GPU back -
-# Kaggle allows two batch GPU sessions per account, and two runs serving until stopped
-# block every later version with "Maximum batch GPU session count of 2 reached."
-# SONG_SERVE_MIN=0 asks for serve-until-stopped on purpose.
-serve_minutes = float(os.environ.get('SONG_SERVE_MIN') or 8)
+# boot.jsonl upload, which is what `kaggle kernels output` then gets. Unset means serve
+# until stopped, which is what the pool wants: a healthy card stays up for hours and the
+# lease is what keeps a duplicate from starting, not a timer that ends the card that is
+# doing the work. SONG_SERVE_MIN=8 is for a diagnostic run whose only job is to upload
+# its log.
+serve_minutes = float(os.environ.get('SONG_SERVE_MIN') or 0)
 serve_until = time.time() + serve_minutes * 60 if serve_minutes > 0 else 0
 if serve_until:
     say('serving for %.0f minutes, then this run ends so its Output can be pulled'

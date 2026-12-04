@@ -817,19 +817,29 @@ async function startGpu(request, env, url) {
   // The version Kaggle lists is read back first. When its cell already is the boot
   // version 16 ran, nothing is pushed: a push writes another version, and that version
   // queues behind the one already waiting. The listed version is what a start means.
+  // A live lease means a card is already serving: answer with it and push nothing, so a
+  // press cannot spend the account's second GPU session on a duplicate. The boot renews
+  // the lease on the 120-second re-post it already sends, so it lapses by itself when
+  // that card stops answering, and the next press starts a fresh one.
+  const heldLease = await recall('gpu:lease');
+  let lease = null;
+  try { lease = JSON.parse(String(heldLease || 'null')); } catch (err) { lease = null; }
+  if (lease && Number(lease.expires) > Date.now() && lease.url) {
+    return json({
+      configured: true, started: false, already: true, url: String(lease.url),
+      note: 'A card is already serving this pool (' + String(lease.url)
+        + '), so nothing was pushed.',
+    });
+  }
+
   // A press can name the serve window: ?serve=15 makes that run end after fifteen
-  // minutes and upload its Output, which a pull then gets. Without one the
-  // deployment's KAGGLE_SERVE_MIN is used, and the default is 8 minutes: a run that
-  // serves until stopped never gives its GPU session back, and Kaggle allows two
-  // batch GPU sessions per account - two such runs and every later version queues
-  // forever with "Maximum batch GPU session count of 2 reached." ?serve=0 asks for
-  // serve-until-stopped on purpose.
+  // minutes and upload its Output, which a pull then gets. Without one it serves until
+  // stopped - the lease, not a timer, is what keeps a duplicate from starting. ?serve=8
+  // is the diagnostic form: earn a log and give the card straight back.
   const wantedServe = String(url.searchParams.get('serve') || '').trim();
-  const serveMinutes = wantedServe === '0'
-    ? ''
-    : (/^\d+(\.\d+)?$/.test(wantedServe) && Number(wantedServe) > 0
-      ? wantedServe
-      : String(env.KAGGLE_SERVE_MIN || '8').trim());
+  const serveMinutes = /^\d+(\.\d+)?$/.test(wantedServe) && Number(wantedServe) > 0
+    ? wantedServe
+    : String(env.KAGGLE_SERVE_MIN || '').trim();
   const listedShape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
   const listedScript = gpuKernelScript(
     poolJoinKey(env),

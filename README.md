@@ -1204,6 +1204,16 @@ import glob, json, os
 
 boot = open('public/song_gpu_offline.py', encoding='utf-8').read()
 
+# The device gate. The site pairs a browser by pasting the PC's build/device_key, and
+# the service compares it with DEVICE_KEY, else build/device_key. A card has neither:
+# build/ is not packed, so it made its own key and only answers it on its own loopback -
+# a browser paired with the PC got "not authorised for playback and downloads" for every
+# song the card served. The key rides in the cell instead, and the boot hands it on.
+try:
+    device_key = open('build/device_key', encoding='utf-8').read().strip()
+except OSError:
+    device_key = ''
+
 # The header: find the code dataset, then the join key. The mounted path is the
 # short one; the walk is the fallback for a mount that lands somewhere else.
 header = """import os
@@ -1216,10 +1226,17 @@ if not CODE:
                  if 'song_gpu_offline.py' in f and os.path.basename(r) == 'public'), '')
 os.environ.setdefault('SONG_CODE', CODE)
 os.environ['SONG_JOIN_KEY'] = 'genre_model.py'
+os.environ['SONG_DEVICE_KEY'] = "__DEVICE_KEY__"
 os.environ['SONG_SERVE_MIN'] = ''   # serve until stopped; ?serve=8 is the diagnostic form
 os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')
 
 """
+
+# Rebinding instead of formatting the header: its text carries no other placeholders,
+# and json.dumps puts the key in as a Python string literal whatever it holds.
+header = header.replace('"__DEVICE_KEY__"', json.dumps(device_key))
+print('device key: %s' % ('the PC key rides in the cell' if device_key
+                          else 'no build/device_key, so a card makes its own'))
 
 cell = header + boot
 template = json.load(open(glob.glob('build/fullpush/*.ipynb')[0], encoding='utf-8'))
@@ -1269,7 +1286,7 @@ the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1316` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1326` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.

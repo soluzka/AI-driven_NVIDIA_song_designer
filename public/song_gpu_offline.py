@@ -899,6 +899,16 @@ say('weights:', weights)
 # first: bfloat16 has no kernel on a T4 (compute 7.5), and a load that picked it
 # would otherwise cost the whole session for want of a second attempt.
 os.environ.update(SONG_PORT=str(PORT), SONG_HOST='0.0.0.0', SONG_WARM='1')
+# The device gate compares a browser's key with DEVICE_KEY, else build/device_key - and a
+# card has neither, because build/ is not packed. It made its own key, which only its own
+# loopback can read, so a browser paired with the PC was refused every song the card
+# served: "This device is not authorised for playback and downloads". The cell carries
+# the PC's key, so the pairing holds on whichever card answers.
+carried_key = (os.environ.get('SONG_DEVICE_KEY') or '').strip()
+if carried_key:
+    os.environ['DEVICE_KEY'] = carried_key
+say('device key:', 'the PC key from the cell, so a paired browser works here'
+    if carried_key else 'made on this card, so a paired browser will be refused')
 song_log = os.path.join(WORK, 'song.log')
 
 

@@ -89,7 +89,12 @@ Say 'copying the repository (no .git, no models, no environments) ...'
 $excludeDirs = @('.git', '.venv', 'node_modules', 'build', (Join-Path $Root 'logs'),
                  (Join-Path $Root 'song_service\models'),
                  (Join-Path $Root 'song_service\logs'), 'tools\node', '__pycache__', 'dist')
-$args = @($Root, $repoCopy, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1',
+# A stage directory from the last pack keeps the files this one excludes: robocopy copies
+# into it rather than replacing it, so build_exe.err and run_web.err survived every
+# repack even after *.err was named. The directory goes first, and /PURGE keeps the copy
+# a mirror of the repository rather than a place old files can live.
+if (Test-Path $repoCopy) { Remove-Item -Recurse -Force $repoCopy }
+$args = @($Root, $repoCopy, '/E', '/PURGE', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1',
           '/XD') + $excludeDirs + @('/XF', '*.log', '*.pyc', '*.err')
 & robocopy @args | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed with $LASTEXITCODE" }

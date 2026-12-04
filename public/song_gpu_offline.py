@@ -844,12 +844,53 @@ if not lyrics:
     # connect to 'https://huggingface.co' to load the files".
     candidate = os.path.join(PACKED, 'Qwen2.5-1.5B-Instruct')
     lyrics = candidate if os.path.isdir(candidate) else ''
+def point_manifest_at(repo, model_path):
+    """Point models.json's lyrics entry at the mounted lyricist.
+
+    lyrics.py resolves the lyric model from models.json: the entry's target is joined
+    with the repository root, and when that directory is absent it falls back to the Hub
+    repo id. On a card the weights are mounted, never installed under
+    song_service/models, so a fit reached huggingface.co and the page answered "couldn't
+    connect to 'https://huggingface.co' to load the files". SONG_LYRICS_MODEL was set for
+    exactly this and the service never read it; the manifest is what it reads, so the
+    manifest is what gets the path. The target may be absolute - os.path.join(repo,
+    '/kaggle/input/...') is that path - which is how a mount is named here.
+    """
+    path = os.path.join(repo, 'song_service', 'models.json')
+    try:
+        with open(path, encoding='utf-8') as handle:
+            manifest = json.load(handle)
+    except (OSError, ValueError) as exc:
+        say('could not read the model manifest:', exc)
+        return False
+    pointed = 0
+    for model in manifest.get('models') or []:
+        if model.get('kind') == 'lyrics':
+            model['target'] = model_path
+            pointed += 1
+    if not pointed:
+        say('the model manifest has no lyrics entry, so', model_path, 'is not used')
+        return False
+    try:
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump(manifest, handle, indent=2)
+            handle.write('\n')
+    except OSError as exc:
+        say('could not write the model manifest:', exc)
+        return False
+    say('lyricist manifest:', path, '->', model_path)
+    return True
+
+
 if lyrics:
     # transformers reads this directory instead of reaching for the hub.
     os.environ['SONG_LYRICS_MODEL'] = lyrics
     os.environ['HF_HOME'] = os.path.join(scratch_dir(2), 'hf')
     os.environ['TRANSFORMERS_OFFLINE'] = '1'
     os.environ['HF_HUB_OFFLINE'] = '1'
+    # The service reads models.json, not the environment, so the mounted path goes in
+    # there too: without it the lyricist is the Hub id and the fit cannot load it.
+    point_manifest_at(REPO, lyrics)
 say('lyricist:', lyrics or 'not mounted, so writing the lyrics would reach for the hub')
 say('weights:', weights)
 

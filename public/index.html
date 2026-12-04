@@ -8728,6 +8728,12 @@ setTimeout(step,400);
         // that cannot publish still plays on the PC, and the boot says so in its log.
         function publishDeviceKey(key) {
             if (!key) return;
+            // Once per tab: the Worker keeps it, so a second page load has nothing to say,
+            // and the store behind it is written to only when something changes.
+            try {
+                if (sessionStorage.getItem('deviceKeyPublished') === key) return;
+                sessionStorage.setItem('deviceKeyPublished', key);
+            } catch (err) {}
             try {
                 fetch('/api/gpu/device-key', {
                     method: 'POST',

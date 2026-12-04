@@ -1257,10 +1257,16 @@ uv tool run --from kaggle --with six kaggle kernels pull bob21savage/song-gpu-po
 uv tool run --from kaggle --with six kaggle kernels pull bob21savage/song-gpu-pool/2 -p build/verify_v2 -m
 ```
 
-Pressing Start on the site is a **second** push: the Worker writes its own stub as the
-next version, which is how a fresh kernel that held the full boot ended up with a
-version 2 that no longer was it. If that has happened, run this block again — it deletes
-the kernel first, so the run starts at version 1.
+Pressing Start on the site pushes the Worker's own cell, not this one: on a fresh kernel
+`POST /api/gpu/start?force=1` writes **version 1 with the 53-line stub**, and on a kernel
+that already holds the boot it writes that stub as the **next** version. Either way the
+version a run picks up is no longer `song_gpu_offline.py`, and the stub runs the copy in
+the code dataset, which is only as new as the last `tools\kaggle_pack.ps1 -CodeOnly`.
+That is what "version 2 again" was. If it has happened, run this block again — it deletes
+the kernel first, so the boot comes back as version 1.
+
+A queued run has no session, so `kaggle kernels logs` is empty until Kaggle gives it a
+card; `kernels status` is what says whether there is anything to read yet.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the

@@ -631,6 +631,17 @@ if ($NoTunnel) {
         [array]::Reverse($seenInLog)
         $candidates += $seenInLog
     }
+    # A cloudflared whose own log stays empty still registers a tunnel, and the site's
+    # pool lists it. On 4 Dec 2026 a start printed no name into tunnel.log in 15 s -
+    # Cloudflare refused the fresh quick tunnel with 429 - while the address already in
+    # the pool answered 200 all through the sweep. The pool is asked here so the tunnel
+    # a start of this machine is on gets probed too, instead of being given up on.
+    try {
+        $poolNow = (& curl.exe -s --max-time 12 "$siteUrl/api/song/pool") | ConvertFrom-Json
+        foreach ($machine in @($poolNow.machines) | Select-Object -Last 4) {
+            if ($machine.url) { $candidates += [string]$machine.url }
+        }
+    } catch { }
     # Six sweeps, ten seconds apart: a tunnel that has just printed its address needs a
     # few seconds before Cloudflare routes it, and one bad look is not a verdict. Three
     # sweeps was not enough - a fresh quick tunnel took about 40 s to become routable on

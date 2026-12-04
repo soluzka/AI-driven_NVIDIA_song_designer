@@ -33,7 +33,7 @@ ticket = post('/ticket')[1].get('ticket', '')
 if not ticket:
     raise SystemExit('no ticket minted')
 
-later = int((time.time() + 180) * 1000)
+later = int((time.time() + 300) * 1000)
 
 
 def lease(name, url, when=None):
@@ -44,16 +44,28 @@ def clear():
     return post('/state/gpu:lease', {'value': 'null'}, ticket)[0]
 
 
+now = int(time.time())
+stale = now - 700          # past the pool's ten-minute placeholder grace
+
 cases = []
 clear()
-cases.append(('first claim, no url', post('/state/gpu:lease', lease('t-a', ''), ticket)[0], 200))
-cases.append(('second claim, no url (placeholder)', post('/state/gpu:lease', lease('t-b', ''), ticket)[0], 200))
-cases.append(('same id publishes its url', post('/state/gpu:lease', lease('t-b', 'https://b.test'), ticket)[0], 200))
-cases.append(('another id against a serving lease', post('/state/gpu:lease', lease('t-c', ''), ticket)[0], 409))
+cases.append(('first claim, no url', post('/state/gpu:lease', lease('%d-aa' % now, ''), ticket)[0], 200))
+cases.append(('another boot while that one is fresh',
+              post('/state/gpu:lease', lease('%d-bb' % now, ''), ticket)[0], 409))
+cases.append(('the same id renews its own placeholder',
+              post('/state/gpu:lease', lease('%d-aa' % now, ''), ticket)[0], 200))
+cases.append(('same id publishes its url',
+              post('/state/gpu:lease', lease('%d-aa' % now, 'https://a.test'), ticket)[0], 200))
+cases.append(('another id against a serving lease',
+              post('/state/gpu:lease', lease('%d-cc' % now, ''), ticket)[0], 409))
 cases.append(('another id with a url against a serving lease',
-              post('/state/gpu:lease', lease('t-d', 'https://d.test'), ticket)[0], 409))
-status = clear()
-cases.append(('clear', status, 200))
+              post('/state/gpu:lease', lease('%d-cc' % now, 'https://c.test'), ticket)[0], 409))
+cases.append(('clear', clear(), 200))
+cases.append(('stale placeholder (a boot that broke)',
+              post('/state/gpu:lease', lease('%d-dd' % stale, ''), ticket)[0], 200))
+cases.append(('a fresh boot takes the stale placeholder',
+              post('/state/gpu:lease', lease('%d-ee' % now, ''), ticket)[0], 200))
+cases.append(('clear', clear(), 200))
 
 ok = True
 for label, got, want in cases:

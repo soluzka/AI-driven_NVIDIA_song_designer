@@ -386,6 +386,10 @@ def unzip_all(folder, dest, names=None):
 # twice the load time this account last measured, whichever is longer.
 LEASE_ID = '%d-%04x' % (int(time.time()), int.from_bytes(os.urandom(2), 'big'))
 LEASE_RENEW_S = 60
+# A tunnel is up minutes after the claim, never seconds: the copy and the warm come
+# first. Ten minutes is past every good boot measured here, and short enough that a
+# broken one stops blocking the pool.
+LEASE_URL_GRACE_S = 600
 BOOT_STARTED = time.time()
 POOL_STATE = 'https://song-pool.bpiersing.workers.dev/state/'
 LEASE_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -437,8 +441,26 @@ def write_lease():
 def keep_lease():
     while True:
         time.sleep(LEASE_RENEW_S)
+        if not live_url['value'] and time.time() - BOOT_STARTED > LEASE_URL_GRACE_S:
+            # A boot that never reached its tunnel cannot serve, and renewing anyway keeps
+            # every other run standing down on a lease the site cannot reach: a run that
+            # broke before the tunnel held the card until somebody killed it by hand. The
+            # lease is dropped instead, so the next press gets a card.
+            say('lease: no tunnel after', LEASE_URL_GRACE_S, 'seconds, so this card cannot',
+                'serve - dropping the lease', flush=True)
+            stage('lease', 'dropped: no tunnel after %d seconds' % LEASE_URL_GRACE_S)
+            write_state('gpu:lease', 'null')
+            return
         if not write_lease():
             say('lease: renewing again in', LEASE_RENEW_S, 'seconds', flush=True)
+
+
+def lease_age_s(claim):
+    """How long ago the holder claimed, read from its id ('<epoch>-<hex>'), or 0."""
+    try:
+        return max(0.0, time.time() - float(str(claim.get('id') or '').split('-')[0]))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def stand_down(holder=''):
@@ -448,15 +470,23 @@ def stand_down(holder=''):
     raise SystemExit(0)
 
 
-def claim_lease(attempts=3):
+def claim_lease(attempts=4):
     for _attempt in range(attempts):
         other = read_state('gpu:lease') or {}
         if (isinstance(other, dict) and other.get('id') and other.get('id') != LEASE_ID
                 and float(other.get('expires') or 0) > time.time() * 1000):
-            say('another card is serving this pool:', other.get('url') or other.get('id'),
-                '- this run stands down', flush=True)
-            stage('lease', 'stood down: %s owns the card' % other.get('id'))
-            raise SystemExit(0)
+            # A holder with no URL has published nothing to serve: past the grace it is a
+            # boot that broke before its tunnel, and the lease is taken over rather than
+            # left to block the pool for as long as that session happens to live.
+            if str(other.get('url') or '').strip() or lease_age_s(other) <= LEASE_URL_GRACE_S:
+                say('another card is serving this pool:', other.get('url') or other.get('id'),
+                    '- this run stands down', flush=True)
+                stage('lease', 'stood down: %s owns the card' % other.get('id'))
+                raise SystemExit(0)
+            say('lease: %s has held it for %d seconds with no tunnel - taking it over'
+                % (other.get('id'), int(lease_age_s(other))), flush=True)
+            write_state('gpu:lease', 'null')
+            continue
         if write_lease():
             say('lease:', LEASE_ID, 'claimed; renewed every', LEASE_RENEW_S,
                 'seconds for', LEASE_TTL_S, 'seconds at a time', flush=True)

@@ -593,15 +593,24 @@ if ($NoTunnel) {
                 -ArgumentList @('-NoProfile', '-Command', $tunnelRun) `
                 -WindowStyle Normal | Out-Null
             Say 'tunnel: starting'
+            # Polled every 500 ms for 15 s. cloudflared prints its name a second or
+            # two after it starts, so two-second steps sat on a name that was already
+            # in the log, and 20 of them waited 40 s for a start that had failed.
             # The address is read from the log this run opened, so it belongs to the
             # process just started rather than to a tunnel that has already gone.
-            for ($t = 0; $t -lt 20; $t++) {
+            $tunnelWait = [Diagnostics.Stopwatch]::StartNew()
+            while (-not $tunnelUrl -and $tunnelWait.Elapsed.TotalSeconds -lt 15) {
                 if (Test-Path $tunnelLog) {
                     $tunnelUrl = (Select-String -Path $tunnelLog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' |
                         ForEach-Object { $_.Matches[0].Value } | Select-Object -Last 1)
                     if ($tunnelUrl) { break }
                 }
-                Start-Sleep -Seconds 2
+                Start-Sleep -Milliseconds 500
+            }
+            if ($tunnelUrl) {
+                Say "tunnel: cloudflared printed $tunnelUrl after $([int]$tunnelWait.Elapsed.TotalSeconds) s"
+            } else {
+                Say 'tunnel: cloudflared printed no name in 15 s, see tunnel.log'
             }
         }
     }

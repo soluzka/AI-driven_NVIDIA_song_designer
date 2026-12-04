@@ -647,6 +647,50 @@ def show_song_log(tail):
         say('  no song.log:', exc)
 
 
+def patch_huggingface_hub():
+    """Put back the name the code beside the wheels still imports.
+
+    The pylibs and the venv they were packed from carry huggingface_hub 0.36.2, which
+    no longer exports `is_offline_mode`, while transformers 4.57 and the ACE-Step
+    source beside it still do `from huggingface_hub import is_offline_mode`. The warm
+    died on exactly that: "cannot import name 'is_offline_mode' from
+    'huggingface_hub'". A sitecustomize on PYTHONPATH runs before any of that code in
+    the service process, so the name is defined again and answers the same
+    HF_HUB_OFFLINE flag the library itself reads.
+    """
+    shim = os.path.join(WORK, 'sitecustomize.py')
+    try:
+        with open(shim, 'w', encoding='utf-8') as handle:
+            handle.write(
+                'import os\n'
+                'try:\n'
+                '    import huggingface_hub as _hub\n'
+                '    if not hasattr(_hub, "is_offline_mode"):\n'
+                '        def is_offline_mode():\n'
+                '            try:\n'
+                '                from huggingface_hub.constants import HF_HUB_OFFLINE\n'
+                '                return bool(HF_HUB_OFFLINE)\n'
+                '            except Exception:\n'
+                '                return str(os.environ.get("HF_HUB_OFFLINE", "")).lower() in ("1", "true", "yes", "on")\n'
+                '        _hub.is_offline_mode = is_offline_mode\n'
+                '        try:\n'
+                '            import huggingface_hub.utils as _utils\n'
+                '            _utils.is_offline_mode = is_offline_mode\n'
+                '        except Exception:\n'
+                '            pass\n'
+                'except Exception:\n'
+                '    pass\n')
+    except OSError as exc:
+        say('could not write the huggingface_hub shim:', exc)
+        return ''
+    current = os.environ.get('PYTHONPATH') or ''
+    parts = [WORK]
+    if current and WORK not in current.split(os.pathsep):
+        parts.append(current)
+    os.environ['PYTHONPATH'] = os.pathsep.join(parts)
+    return shim
+
+
 def boot_service(mode):
     """Start the song service and wait for /health: (proc, health, state)."""
     log = open(song_log, mode)
@@ -680,6 +724,8 @@ def boot_service(mode):
     return proc, health, state
 
 
+shim = patch_huggingface_hub()
+say('huggingface_hub shim:', shim or 'not written')
 proc, health, state = boot_service('w')
 if not health:
     say('the service did not answer within 3 minutes. End of song.log:')
@@ -721,7 +767,12 @@ if not state.get('loaded'):
         # ends here - which is also what saves this version's output.
         proc.terminate()
         say('stopping this run: the GPU would be held by a machine that cannot render')
-        raise SystemExit(4)
+        stage('failed', 'the model did not load on either attempt')
+        # Ending 0, not 4: papermill reports a non-zero SystemExit as a failed
+        # notebook, so the console ended in a traceback instead of this reason. The
+        # reason is above, in boot.log and in the stage record, and the card is freed
+        # either way.
+        raise SystemExit(0)
     else:
         say('the model is not loaded yet; the first song request will load it (song.log has the warm)')
 else:

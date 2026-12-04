@@ -541,7 +541,11 @@ export default {
         try { current = JSON.parse(String(held || 'null')); } catch (err) { current = null; }
         const live = current && Number(current.expires) > Date.now();
         const same = live && current.id === leaseId;
-        if (!live || same) {
+        // A live lease with no URL is only a placeholder: the first card that reaches its
+        // tunnel takes it, and the last card to publish an address is the one the site
+        // presses. Without this the placeholder would outrank the card it was waiting on.
+        const placeholder = live && !String(current.url || '').trim();
+        if (!live || same || placeholder) {
           await writeState(env, 'gpu:lease', JSON.stringify({
             id: leaseId, url: value, expires: Date.now() + LEASE_TTL_MS,
           }));
@@ -641,7 +645,13 @@ export default {
         let held = null;
         try { incoming = JSON.parse(value); } catch (err) { incoming = null; }
         try { held = JSON.parse(String(await readState(env, key) || 'null')); } catch (err) { held = null; }
-        if (held && Number(held.expires) > Date.now() && incoming && incoming.id !== held.id) {
+        // Only a lease with an address blocks: that is a card the site can reach. A
+        // lease with no URL is a boot that has claimed but not published a tunnel yet,
+        // and a boot that broke before the tunnel used to keep renewing one of those for
+        // as long as its session lived - every other run was refused with 409 and stood
+        // down, so the pool looked held by a card that could not serve anything.
+        const serving = held && String(held.url || '').trim();
+        if (serving && Number(held.expires) > Date.now() && incoming && incoming.id !== held.id) {
           return json({
             error: 'Another card holds the lease until '
               + new Date(Number(held.expires)).toISOString(),

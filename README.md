@@ -1343,9 +1343,12 @@ What the three sides do:
   writes its measured load to `gpu:load_seconds`, which sets the next boot's TTL.
 - **Start route** (`worker.js`): a live lease — not expired, URL or not — is answered with
   `already: true` and nothing is pushed, so no second session is asked for.
-- **Pool** (`pool-worker.js`): a `gpu:lease` write from a different id while the lease is
-  live is refused with `409`, so a duplicate cannot take the card by writing over it. A
-  card that stops renewing goes stale after one TTL and the next press starts a fresh one.
+- **Pool** (`pool-worker.js`): a `gpu:lease` write from a different id while a lease
+  **with a URL** is live is refused with `409`, so a duplicate cannot take the card by
+  writing over a card the site can reach. A live lease with **no URL** is a placeholder:
+  any boot may claim over it, and the first card to reach its tunnel takes it through
+  `/join`. A card that stops renewing goes stale after one TTL and the next press starts
+  a fresh one.
 
 There is no serving window by default: `SONG_SERVE_MIN` unset means serve until stopped,
 and `?serve=8` asks for the diagnostic run that uploads its log and gives the card back.

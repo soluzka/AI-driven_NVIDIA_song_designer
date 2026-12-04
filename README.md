@@ -1203,30 +1203,23 @@ PY=song_service/.venv/Scripts/python.exe   # a python with json and the token, n
 import glob, json, os
 
 boot = open('public/song_gpu_offline.py', encoding='utf-8').read()
-header = '\n'.join([
-    'import os',
-    '',
-    '# The code dataset holds the ace-step source, the wheels and cloudflared.',
-    'CODE = None',
-    "for _base in ('/kaggle/input/song-gpu-code',",
-    "              '/kaggle/input/datasets/bob21savage/song-gpu-code'):",
-    "    if os.path.isfile(os.path.join(_base, 'public', 'song_gpu_offline.py')):",
-    '        CODE = _base',
-    '        break',
-    'if CODE is None:',
-    "    for _root, _dirs, _files in os.walk('/kaggle/input'):",
-    "        if 'song_gpu_offline.py' in _files and os.path.basename(_root) == 'public':",
-    '            CODE = os.path.dirname(_root)',
-    '            break',
-    "os.environ.setdefault('SONG_CODE', CODE or '')",
-    "os.environ['SONG_JOIN_KEY'] = 'genre_model.py'",
-    "os.environ['SONG_SERVE_MIN'] = ''",
-    "os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')",
-    '',
-    '# --- public/song_gpu_offline.py, exactly as the repo has it ---------------',
-    '',
-    '',
-])
+
+# The header: find the code dataset, then the join key. The mounted path is the
+# short one; the walk is the fallback for a mount that lands somewhere else.
+header = """import os
+MOUNTS = ('/kaggle/input/song-gpu-code',
+          '/kaggle/input/datasets/bob21savage/song-gpu-code')
+CODE = next((p for p in MOUNTS
+             if os.path.isfile(os.path.join(p, 'public', 'song_gpu_offline.py'))), '')
+if not CODE:
+    CODE = next((os.path.dirname(r) for r, _d, f in os.walk('/kaggle/input')
+                 if 'song_gpu_offline.py' in f and os.path.basename(r) == 'public'), '')
+os.environ.setdefault('SONG_CODE', CODE)
+os.environ['SONG_JOIN_KEY'] = 'genre_model.py'
+os.environ['SONG_SERVE_MIN'] = ''
+os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')
+
+"""
 
 cell = header + boot
 template = json.load(open(glob.glob('build/fullpush/*.ipynb')[0], encoding='utf-8'))
@@ -1265,7 +1258,7 @@ the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1039` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1031` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
@@ -1280,7 +1273,8 @@ only change `machine_shape` removed, and `kernels push` answered
 `Kernel version 1 successfully pushed` with the status already
 `KernelWorkerStatus.RUNNING` — still `RUNNING` 30 seconds later, no wait. Unpinned,
 Kaggle takes whatever card is free; it still lands on a T4 in practice, so nothing about
-the run changes except that it starts.
+the run changes except that it starts. The site's Start button pushes through `worker.js`, which carried the same pin as `machineShape: shape` and the notebook's `accelerator`; both are now sent only when `KAGGLE_MACHINE_SHAPE` is
+set, so a press starts at once too — redeploy the site for that to take effect.
 
 The rebuild above therefore drops the field every time (`meta.pop('machine_shape', None)`),
 next to the `id_no` pop, so no push needs a hand-edited metadata file. Check it before a

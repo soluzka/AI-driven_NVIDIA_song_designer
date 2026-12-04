@@ -476,7 +476,9 @@ function gpuKernelNotebook(joinKey, codeDataset, weightsDataset, machineShape, s
       // version carrying isGpuEnabled: false ran on the CPU, where the 3.5B load fails
       // and the run ends at SystemExit 4 with a T4 named in its accelerator.
       kaggle: {
-        accelerator: String(machineShape || 'NvidiaTeslaT4').replace(/^N/, 'n'),
+        ...(machineShape
+          ? { accelerator: String(machineShape).replace(/^N/, 'n') }
+          : {}),
         isGpuEnabled: true,
         isInternetEnabled: true,
         language: 'python',
@@ -615,7 +617,8 @@ async function kaggleQuota(auth) {
 // QUICK_SAVE writes the version and queues nothing - which is how the editor's copy
 // is brought up to the current boot without spending a run.
 function kernelBody(auth, env, mode, force, serveMinutes) {
-  const shape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
+  // Empty by default: a pinned shape waits for that shape and the run sits in QUEUED.
+  const shape = String(env.KAGGLE_MACHINE_SHAPE || '').trim();
   const body = {
     slug: auth.handle + '/' + GPU_SLUG,
     newTitle: 'song gpu pool',
@@ -652,10 +655,10 @@ function kernelBody(auth, env, mode, force, serveMinutes) {
     ...(force ? { priority: 10 } : {}),
     isPrivate: true,
     enableGpu: true,
-    // T4 x2 is the only free GPU Kaggle hands out: the P100 was retired on
-    // 15 September 2026, and L4, A100, H100 and RTX Pro are for specific
-    // competitions or admins only. Asking for one of those queues just the same.
-    machineShape: shape,
+    // No shape unless KAGGLE_MACHINE_SHAPE names one. Pinning a shape queues the run
+    // behind that shape alone: this notebook held in QUEUED with a T4 pin came back
+    // RUNNING at once without it, so let Kaggle hand over whichever free card it has.
+    ...(shape ? { machineShape: shape } : {}),
     enableInternet: true,
     // The datasets are what make an offline run possible at all.
     datasetDataSources: [
@@ -931,8 +934,9 @@ async function startGpu(request, env, url) {
     });
   }
   // One shape name, used twice: the API field and the notebook's own metadata, so a
-  // run cannot ask for a T4 and then boot the notebook without it.
-  const shape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
+  // run cannot ask for one card and then boot the notebook without it. Unset means no
+  // pin at all, which is the form that starts instead of waiting in the queue.
+  const shape = String(env.KAGGLE_MACHINE_SHAPE || '').trim();
   const body = kernelBody(auth, env, 'SAVE_AND_RUN_ALL', force, serveMinutes);
 
   const intended = gpuKernelScript(

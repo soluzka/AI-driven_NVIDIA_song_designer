@@ -1435,6 +1435,14 @@ powershell -ExecutionPolicy Bypass -File tools\kaggle_pack.ps1 -Create      # cr
 `-Create` reads `build\kaggle.json` for the token, so the key is never typed into a
 shell.
 
+Updating that dataset by hand needs the upload run **from inside the folder**: the CLI
+builds a temp path out of `-p`, and `-p build/kaggle_pack/code` fails with
+`[Errno 2] No such file or directory: ...\.kaggle-uploadsuild/kaggle_pack/code_cloudflared.zip.json`
+on the last file. From `build/kaggle_pack/code`, `-p . --dir-mode zip` uploads all four
+zips and creates the version. Loose binaries go in a zip too (`cloudflared.zip` holding
+`cloudflared-linux-amd64` at its root); the boot extracts the code mount's zips, so it
+still finds the binary beside the repo.
+
 #### The package target, exactly
 
 The kernel runs **Python 3.13.16** on a **Tesla T4 (15360 MiB)** with **torch

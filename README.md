@@ -1265,24 +1265,31 @@ notebook, while the code dataset still supplies `ace-step`, the wheels, the weig
 
 #### Why a push sits in QUEUED
 
-Kaggle's scheduler, not a field in the push. Measured on 2026-12-04 and recorded so the
-next person does not chase it again:
+**The account's batch GPU session limit.** Asking Kaggle directly — `POST
+https://browser.bpiersing.workers.dev/api/gpu/start?force=1` — answers, in the body of
+the refusal:
 
-- A push with `"machine_shape": "NvidiaTeslaT4"` in `kernel-metadata.json` went
-  `RUNNING` at once. That looked like proof the pin was the cause.
-- A push with the field **removed** was read back afterwards as
-  `machine_shape stored: NvidiaTeslaT4` — Kaggle fills the shape in itself for a GPU
-  kernel — and that same push sat in `QUEUED`. So the field was never the difference:
-  the first push ran because the cell before it still held a live session, and every
-  fresh push after that waits for a free T4.
-- With one GPU kernel on the account, a queued version and no session running,
-  `kernels status` says `QUEUED` and `kernels logs` is empty. That is the whole of it:
-  there is nothing to read until Kaggle hands over a card.
+```
+"error": "Kaggle refused the run: Maximum batch GPU session count of 2 reached."
+```
 
-So: push, then watch the status. `RUNNING` means the cell is booting and `kernels logs`
-goes live; `QUEUED` means wait for a card. `KAGGLE_MACHINE_SHAPE` still exists for when a
-card must be named (the Worker sends `machineShape` only when it is set), but unset is
-the normal form and it does not buy a start.
+While two batch GPU sessions are alive, every new version queues no matter what the push
+says, and `kaggle kernels logs` stays empty because a queued version has no session. The
+shape is not the cause: pushes with `machine_shape` removed read back as
+`machine_shape stored: NvidiaTeslaT4` (Kaggle fills it in for a GPU kernel), and one of
+them started while two others queued — the one that started was the one whose
+predecessor session had just ended.
+
+`SONG_SERVE_MIN` (8 minutes in the pushed header) is what makes a boot end on its own,
+so a session frees a slot without anyone stopping it. `delete` does **not** free a
+session: the run keeps its slot until it ends. Check before a push with:
+
+```bash
+curl -s -X POST 'https://browser.bpiersing.workers.dev/api/gpu/start?force=1' | head -c 200
+```
+
+`started: true` means a slot was free and a run went out; the message above means wait
+for one of the two sessions (or stop it in Kaggle's Sessions panel) and push then.
 
 #### The deploy commands (and what a kernel push needs)
 

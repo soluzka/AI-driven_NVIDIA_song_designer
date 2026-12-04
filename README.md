@@ -1263,29 +1263,26 @@ whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
 
-#### Why a push sits in QUEUED (and the line that fixes it)
+#### Why a push sits in QUEUED
 
-`machine_shape` is the field that does it. With `"machine_shape": "NvidiaTeslaT4"` the
-kernel is pinned to the T4 pool alone, and every push came back `QUEUED` and stayed
-there with an empty console — `kaggle kernels logs` has nothing, because a queued
-version has no session. Measured on 2026-12-04: the same cell, the same datasets, the
-only change `machine_shape` removed, and `kernels push` answered
-`Kernel version 1 successfully pushed` with the status already
-`KernelWorkerStatus.RUNNING` — still `RUNNING` 30 seconds later, no wait. Unpinned,
-Kaggle takes whatever card is free; it still lands on a T4 in practice, so nothing about
-the run changes except that it starts. The site's Start button pushes through `worker.js`, which carried the same pin as `machineShape: shape` and the notebook's `accelerator`; both are now sent only when `KAGGLE_MACHINE_SHAPE` is
-set, so a press starts at once too — redeploy the site for that to take effect.
+Kaggle's scheduler, not a field in the push. Measured on 2026-12-04 and recorded so the
+next person does not chase it again:
 
-The rebuild above therefore drops the field every time (`meta.pop('machine_shape', None)`),
-next to the `id_no` pop, so no push needs a hand-edited metadata file. Check it before a
-push with:
+- A push with `"machine_shape": "NvidiaTeslaT4"` in `kernel-metadata.json` went
+  `RUNNING` at once. That looked like proof the pin was the cause.
+- A push with the field **removed** was read back afterwards as
+  `machine_shape stored: NvidiaTeslaT4` — Kaggle fills the shape in itself for a GPU
+  kernel — and that same push sat in `QUEUED`. So the field was never the difference:
+  the first push ran because the cell before it still held a live session, and every
+  fresh push after that waits for a free T4.
+- With one GPU kernel on the account, a queued version and no session running,
+  `kernels status` says `QUEUED` and `kernels logs` is empty. That is the whole of it:
+  there is nothing to read until Kaggle hands over a card.
 
-```bash
-song_service/.venv/Scripts/python.exe -c "import json;print(json.load(open('build/fullpush/kernel-metadata.json')).get('machine_shape','(absent)'))"
-```
-
-`(absent)` is what a push that starts wants. If someone re-adds a pin, the run goes back
-to waiting — that one line is the whole difference.
+So: push, then watch the status. `RUNNING` means the cell is booting and `kernels logs`
+goes live; `QUEUED` means wait for a card. `KAGGLE_MACHINE_SHAPE` still exists for when a
+card must be named (the Worker sends `machineShape` only when it is set), but unset is
+the normal form and it does not buy a start.
 
 #### The deploy commands (and what a kernel push needs)
 

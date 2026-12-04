@@ -909,72 +909,10 @@ if carried_key:
     os.environ['DEVICE_KEY'] = carried_key
 
 
-def publish_device_key(key):
-    """Tell the site the key this machine serves, so a card can carry the same one.
-
-    The browser used to publish it, and a browser keeps whatever key it was paired with
-    once - so a stale one was written in, every card was then told to use it, and the
-    machine that owns the key was the one being refused. This only runs where the key
-    file is, which is the machine that owns it, and the join key is what lets it in.
-    """
-    site = (os.environ.get('SONG_SITE_URL')
-            or 'https://browser.bpiersing.workers.dev').strip().rstrip('/')
-    if not key or not join_key or not site:
-        return False
-    try:
-        request = urllib.request.Request(
-            site + '/api/gpu/device-key', data=json.dumps({'key': key}).encode(),
-            headers={'content-type': 'application/json', 'user-agent': BOOT_UA,
-                     'x-join-key': join_key, 'x-device-key': key})
-        with urllib.request.urlopen(request, timeout=20) as answer:
-            took = json.loads(answer.read(400) or b'{}')
-        return bool(took.get('ok'))
-    except Exception as exc:
-        say('could not publish the device key to the site:', exc)
-        return False
+# The key is not published anywhere from here any more: the site keeps it in a Worker
+# secret that answers no HTTP request, and every cell it pushes carries it.
 
 
-if not carried_key:
-    # A card has no build/ directory; this machine does, so it is the one that says what
-    # the key is. Sending it here is what stops a cell pushed from the page using a key
-    # that only some old browser remembers.
-    try:
-        with open(os.path.join(REPO, 'build', 'device_key'), encoding='utf-8') as handle:
-            owned = handle.read().strip()
-    except OSError:
-        owned = ''
-    if owned:
-        took = publish_device_key(owned)
-        say('device key: published this machine\'s key, so a pushed card carries it'
-            if took else
-            'device key: the site did not take this machine\'s key, so a pushed card will',
-            '' if took else 'make its own and refuse this machine\'s browser')
-say('device key:', 'the PC key from the cell, so a paired browser works here'
-    if carried_key else 'made on this card, so a paired browser will be refused')
-
-
-def vram_gb():
-    """The card's memory, from nvidia-smi: no torch import and no CUDA context here."""
-    try:
-        out = subprocess.run(
-            ['nvidia-smi', '--query-gpu=memory.total', '--format=csv,noheader,nounits'],
-            capture_output=True, text=True, timeout=20).stdout
-        sizes = [float(token) for token in out.split() if token.replace('.', '', 1).isdigit()]
-        return max(sizes) / 1024.0 if sizes else 0.0
-    except Exception:  # noqa: BLE001 - a missing nvidia-smi is just an unknown card
-        return 0.0
-
-
-if not (os.environ.get('ACE_CPU_OFFLOAD') or '').strip():
-    room = vram_gb()
-    if room >= 12:
-        # 7.9 GB of weights in a 14.6 GB T4 fit without paging them through the host, and
-        # the offload path is where a T4 warm sat at "warming" for minutes with
-        # warm_failed still null. Off is the cheaper and more likely correct setting here.
-        os.environ['ACE_CPU_OFFLOAD'] = '0'
-        say('cpu offload: off - %.1f GB of VRAM holds the 7.9 GB model' % room)
-    elif room:
-        say('cpu offload: left on - %.1f GB of VRAM does not hold the model' % room)
 song_log = os.path.join(WORK, 'song.log')
 
 

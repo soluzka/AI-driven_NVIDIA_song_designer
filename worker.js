@@ -325,7 +325,7 @@ export default {
     }
 
     if (url.pathname === '/api/gpu/start' || url.pathname === '/api/gpu/status'
-        || url.pathname === '/api/gpu/stage' || url.pathname === '/api/gpu/device-key') {
+        || url.pathname === '/api/gpu/stage') {
       return startGpu(request, env, url);
     }
 
@@ -742,11 +742,12 @@ async function startGpu(request, env, url) {
       return null;
     }
   };
-  // The key a card started from this page has to use, so a browser paired with the PC
-  // is accepted there too. It is published by the browser (that is the only place it
-  // exists) and written into every cell pushed from here; empty until one has, which
-  // the boot reports as a card that will refuse a paired browser.
-  const cellDeviceKey = async () => String((await recall('gpu:device_key')) || '');
+  // The key a card started from this page has to use, so a browser paired with the PC is
+  // accepted there too. It lives in this Worker's secret store, next to the Kaggle
+  // credentials: nothing can read it or overwrite it over HTTP, and every cell pushed
+  // from here carries it. Empty only on a deployment that never set the secret, which the
+  // boot reports as a card that will refuse a paired browser.
+  const cellDeviceKey = async () => String((env && env.DEVICE_KEY) || '').trim();
   // The last run as Kaggle sees it, plus this deployment's own record of the press.
   // A press whose run never got a card is refunded here: the stored start is
   // cleared, so neither the thirty-minute cooldown nor the ninety-minute boot
@@ -806,44 +807,6 @@ async function startGpu(request, env, url) {
       return json({ error: String((err && (err.stack || err.message)) || err).slice(0, 400) }, 500);
     }
   }
-  // The browser's device key, so the cell this Worker pushes carries it: a card started
-  // from the page has no build/device_key, and the one it invents is unreadable from
-  // outside itself, so a paired browser was refused every song that card served.
-  if (url.pathname === '/api/gpu/device-key') {
-    try {
-      if (request.method === 'GET') {
-        const kept = await cellDeviceKey();
-        // Served to whoever asks: this deployment's key is already written into every cell
-        // it pushes, and a browser that is paired with the PC has to be able to pick it up
-        // when the PC is not running - which is what made every download fail while the
-        // card was up and the page held an old key.
-        if (kept) return json({ key: kept });
-        return json({ stored: false });
-      }
-      if (request.method !== 'POST') return json({ error: 'POST or GET only' }, 405);
-      // Two callers may publish it, and only these: this site's own page, and a machine
-      // holding the join key - which is the machine that owns the key, since a browser
-      // keeps whatever it was paired with once and can be carrying a stale one. The
-      // header has to match the body either way, so a guessed key writes nothing.
-      const fromSite = String(request.headers.get('origin') || '') === url.origin;
-      const joined = String(request.headers.get('x-join-key') || '');
-      const fromOwner = Boolean(joined) && joined === poolJoinKey(env);
-      if (!fromSite && !fromOwner) {
-        return json({ error: 'publish the key from the site, or with the join key' }, 403);
-      }
-      let body = null;
-      try { body = await request.json(); } catch (err) { body = null; }
-      const key = String((body && body.key) || '').trim();
-      if (!/^[0-9a-f]{32}$/i.test(key)) return json({ error: 'that is not a device key' }, 400);
-      if (String(request.headers.get('x-device-key') || '').trim() !== key) {
-        return json({ error: 'the header and the key do not match' }, 403);
-      }
-      return json({ ok: await remember('gpu:device_key', key) });
-    } catch (err) {
-      return json({ error: String((err && (err.stack || err.message)) || err).slice(0, 400) }, 500);
-    }
-  }
-
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
 
   if (!auth || !auth.user) {

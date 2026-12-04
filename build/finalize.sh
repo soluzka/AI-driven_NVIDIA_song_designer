@@ -63,6 +63,11 @@ EOF
 fi
 git -c safe.directory="$PWD" push origin main 2>&1 | tail -1
 
+# The device key is a Worker secret, not a page value or an endpoint: nothing can read
+# or write it over HTTP. It is re-put on every run so the deployed secret and the key
+# the cells carry cannot drift apart. The value is never printed.
+tools/node/node.exe build/wrangler-tool/node_modules/wrangler/bin/wrangler.js \n    secret put DEVICE_KEY --config wrangler.jsonc < build/device_key > build/secret.log 2>&1 || \n    echo "the device key secret was NOT uploaded; see build/secret.log"
+
 powershell -NoProfile -ExecutionPolicy Bypass -File build/wr.ps1 deploy > "build/deploy_$(date +%H%M%S).log" 2>&1 || true
 grep -hiE "Current Version ID|Deployed browser" build/deploy_*.log | tail -2 | tail -3
 echo "page: $(curl -s -o /dev/null -w '%{http_code}' -m 20 https://browser.bpiersing.workers.dev/)"

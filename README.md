@@ -1274,31 +1274,72 @@ whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
 
-#### Why a push sits in QUEUED
+#### Why a push sits in QUEUED, and the lease that stops it
 
-Kaggle allows **two batch GPU sessions** per account, and a press that arrives while one
-is already serving would spend the second on a duplicate. So the pool keeps a lease, and
-the start route pushes nothing while it is live.
+Kaggle allows **two batch GPU sessions** per account, and a press while one card is
+serving would spend the second on a duplicate. So one card holds a lease in the pool
+Worker's state, and nothing else pushes while it is live. This is the code in
+`public/song_gpu_offline.py` — the block above puts that file in the cell verbatim, so
+there is no second copy to drift:
 
-- `gpu:lease` in the pool Worker holds `{id, url, expires}`. The boot claims it as soon as
-  it has a card, then renews it on its own thread every 60 seconds for the whole run —
-  including the repo copy and the model load, which happen before the tunnel exists and
-  can outlast a short TTL. The TTL is `max(180 s, 2 × the last measured load + 60 s)`, and
-  each boot writes its own load time to `gpu:load_seconds` for the next one. The pool
-  refuses a `gpu:lease` write from a different id while the lease is live (`409`).
-- The start route reads the lease first: a live one is answered and nothing is pushed, so
-  no second session is asked for. Live means not expired, not "has a URL" — a boot claims
-  the lease before it copies the repo and only fills the URL in with its first 120-second
-  re-post, and during that window the answer says a card is booting.
-- A run that starts anyway checks the lease before the 10 GB copy and exits if another
-  live id owns the card.
-- A card that stops answering stops renewing; the lease goes stale after 6 minutes and the
-  next press starts a fresh card.
+```python
+LEASE_ID = '%d-%04x' % (int(time.time()), int.from_bytes(os.urandom(2), 'big'))
+LEASE_RENEW_S = 60
+POOL_STATE = 'https://song-pool.bpiersing.workers.dev/state/'
+live_url = {'value': ''}
 
-There is no serving window by default — `SONG_SERVE_MIN` unset means serve until stopped,
+
+def lease_ttl():
+    measured = float(read_state('gpu:load_seconds') or 0)      # last boot's own timing
+    return max(3 * LEASE_RENEW_S, int(measured * 2) + LEASE_RENEW_S)
+
+
+LEASE_TTL_S = lease_ttl()
+
+
+def write_lease():
+    return write_state('gpu:lease', json.dumps({
+        'id': LEASE_ID, 'url': live_url['value'],
+        'expires': int((time.time() + LEASE_TTL_S) * 1000)}))
+
+
+def keep_lease():
+    while True:
+        time.sleep(LEASE_RENEW_S)      # through the copy and the load, not just serving
+        write_lease()
+
+
+def claim_lease():
+    other = read_state('gpu:lease') or {}
+    if (other.get('id') and other.get('id') != LEASE_ID
+            and float(other.get('expires') or 0) > time.time() * 1000):
+        say('another card is serving this pool:', other.get('url') or other.get('id'),
+            '- this run stands down', flush=True)
+        raise SystemExit(0)            # before the 10 GB copy
+    write_lease()
+    threading.Thread(target=keep_lease, name='keep-lease', daemon=True).start()
+
+
+claim_lease()
+```
+
+What the three sides do:
+
+- **Boot**: claims `gpu:lease` as soon as it has a card, then renews every 60 seconds on
+  its own thread, so the lease survives the repo copy and the model load — the window a
+  timer used to end. When the tunnel is up, `tell_pool` fills `live_url`, and the
+  renewals carry the address from then on. After the service answers `/health` the boot
+  writes its measured load to `gpu:load_seconds`, which sets the next boot's TTL.
+- **Start route** (`worker.js`): a live lease — not expired, URL or not — is answered with
+  `already: true` and nothing is pushed, so no second session is asked for.
+- **Pool** (`pool-worker.js`): a `gpu:lease` write from a different id while the lease is
+  live is refused with `409`, so a duplicate cannot take the card by writing over it. A
+  card that stops renewing goes stale after one TTL and the next press starts a fresh one.
+
+There is no serving window by default: `SONG_SERVE_MIN` unset means serve until stopped,
 and `?serve=8` asks for the diagnostic run that uploads its log and gives the card back.
 Deleting a kernel still does not free its session; the lease is what keeps a second one
-from being started in the first place.
+from being started.
 
 #### The deploy commands (and what a kernel push needs)
 

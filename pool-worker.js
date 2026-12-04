@@ -267,7 +267,8 @@ async function livingPool(env) {
 // when a write actually lands, and before this key existed its probe was refused here
 // and fell through to the site KV that is out of writes, so the guard switched itself
 // off on every press.
-const STATE_KEYS = new Set(['gpu:started_at', 'gpu:joined_at', 'gpu:guard_at', 'site:endpoint', 'gpu:lease']);
+const STATE_KEYS = new Set(['gpu:started_at', 'gpu:joined_at', 'gpu:guard_at', 'site:endpoint',
+  'gpu:lease', 'gpu:load_seconds']);
 // The lease: which card is serving. The boot claims it and renews it on the 120-second
 // re-post it already sends, so a healthy card holds it for hours and a card that stops
 // answering lets it lapse. Three missed re-posts and the card is stale.
@@ -633,6 +634,20 @@ export default {
       // mid-hostname, which stores something that looks fine and resolves to nothing.
       const value = String((body && body.value) === undefined ? '' : (body && body.value)).slice(0, 200);
       if (!value) return json({ error: 'Expected JSON: {"value": "..."}' }, 400);
+      // The lease belongs to one card at a time: a live lease is renewed only by the id
+      // that holds it, so a second run cannot take the card by writing over it.
+      if (key === 'gpu:lease' && value !== 'null') {
+        let incoming = null;
+        let held = null;
+        try { incoming = JSON.parse(value); } catch (err) { incoming = null; }
+        try { held = JSON.parse(String(await readState(env, key) || 'null')); } catch (err) { held = null; }
+        if (held && Number(held.expires) > Date.now() && incoming && incoming.id !== held.id) {
+          return json({
+            error: 'Another card holds the lease until '
+              + new Date(Number(held.expires)).toISOString(),
+          }, 409);
+        }
+      }
       if (!(await writeState(env, key, value))) {
         return json({ error: 'This store refused the write.' }, 503);
       }

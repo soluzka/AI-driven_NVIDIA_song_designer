@@ -1258,7 +1258,7 @@ the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1081` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1125` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
@@ -1270,8 +1270,11 @@ is already serving would spend the second on a duplicate. So the pool keeps a le
 the start route pushes nothing while it is live.
 
 - `gpu:lease` in the pool Worker holds `{id, url, expires}`. The boot claims it as soon as
-  it has a card and renews it on the 120-second re-post it already sends, so a healthy
-  card holds the lease for as long as it serves.
+  it has a card, then renews it on its own thread every 60 seconds for the whole run —
+  including the repo copy and the model load, which happen before the tunnel exists and
+  can outlast a short TTL. The TTL is `max(180 s, 2 × the last measured load + 60 s)`, and
+  each boot writes its own load time to `gpu:load_seconds` for the next one. The pool
+  refuses a `gpu:lease` write from a different id while the lease is live (`409`).
 - The start route reads the lease first: a live one is answered and nothing is pushed, so
   no second session is asked for. Live means not expired, not "has a URL" — a boot claims
   the lease before it copies the repo and only fills the URL in with its first 120-second

@@ -179,6 +179,7 @@ def tell_pool(url, join_key):
     prints only the status, so that block reads exactly like a wrong key - hence the
     browser-shaped user-agent.
     """
+    live_url['value'] = url          # the renewals carry it from here on
     payload = json.dumps({'url': url, 'lease': LEASE_ID}).encode()
     told = False
     for target, header in POOL_TARGETS:
@@ -385,46 +386,83 @@ if not CODE or not os.path.isdir(CODE):
 # --- the lease: one card serves, a duplicate stands down ---------------------
 # The pool keeps gpu:lease = {"id", "url", "expires"}. A run that starts while another
 # live lease owns the card exits here, before the 10 GB copy, so a stray press cannot
-# spend the account's second GPU session on a duplicate. This boot claims its own lease
-# as soon as it has the card, and every 120-second re-post in keep_joined renews it, so
-# a healthy machine holds the card for hours and a dead one lets the lease lapse.
+# spend the account's second GPU session on a duplicate.
+#
+# The lease is renewed on a thread of its own, every LEASE_RENEW_S seconds, for the whole
+# life of the run - not by the 120-second re-post, which only starts once the tunnel is
+# up. The repo copy and the model load happen before that and can outlast a short TTL,
+# which would lapse the lease exactly while the card was loading: the window this is
+# meant to protect. The TTL is not a guess either: it is three renewals of slack, or
+# twice the load time this account last measured, whichever is longer.
 LEASE_ID = '%d-%04x' % (int(time.time()), int.from_bytes(os.urandom(2), 'big'))
-LEASE_TTL_S = 360            # three re-posts of grace before the lease is stale
-LEASE_URL = 'https://song-pool.bpiersing.workers.dev/state/gpu:lease'
+LEASE_RENEW_S = 60
+BOOT_STARTED = time.time()
+POOL_STATE = 'https://song-pool.bpiersing.workers.dev/state/'
 LEASE_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
             '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+live_url = {'value': ''}
 
 
-def read_lease():
+def read_state(key):
     try:
-        with urllib.request.urlopen(LEASE_URL, timeout=10) as answer:
+        with urllib.request.urlopen(POOL_STATE + key, timeout=10) as answer:
             raw = json.loads(answer.read(4000).decode('utf-8', 'replace'))
-        return json.loads(raw.get('value') or 'null') or {}
+        return json.loads(raw.get('value') or 'null')
     except Exception:
-        return {}
+        return None
+
+
+def write_state(key, value):
+    try:
+        request = urllib.request.Request(
+            POOL_STATE + key, data=json.dumps({'value': value}).encode(),
+            headers={'content-type': 'application/json', 'user-agent': LEASE_UA,
+                     'x-join-key': join_key})
+        with urllib.request.urlopen(request, timeout=15) as answer:
+            answer.read(200)
+        return True
+    except Exception as exc:
+        say('state:', key, 'not written -', exc, flush=True)
+        return False
+
+
+def lease_ttl():
+    measured = 0.0
+    try:
+        measured = float(read_state('gpu:load_seconds') or 0)
+    except (TypeError, ValueError):
+        measured = 0.0
+    return max(3 * LEASE_RENEW_S, int(measured * 2) + LEASE_RENEW_S)
+
+
+LEASE_TTL_S = lease_ttl()
+
+
+def write_lease():
+    claim = {'id': LEASE_ID, 'url': live_url['value'],
+             'expires': int((time.time() + LEASE_TTL_S) * 1000)}
+    return write_state('gpu:lease', json.dumps(claim))
+
+
+def keep_lease():
+    while True:
+        time.sleep(LEASE_RENEW_S)
+        if not write_lease():
+            say('lease: renewing again in', LEASE_RENEW_S, 'seconds', flush=True)
 
 
 def claim_lease():
-    other = read_lease()
-    if (other.get('id') and other.get('id') != LEASE_ID
+    other = read_state('gpu:lease') or {}
+    if (isinstance(other, dict) and other.get('id') and other.get('id') != LEASE_ID
             and float(other.get('expires') or 0) > time.time() * 1000):
         say('another card is serving this pool:', other.get('url') or other.get('id'),
             '- this run stands down', flush=True)
         stage('lease', 'stood down: %s owns the card' % other.get('id'))
         raise SystemExit(0)
-    claim = {'id': LEASE_ID, 'url': '',
-             'expires': int((time.time() + LEASE_TTL_S) * 1000)}
-    try:
-        request = urllib.request.Request(
-            LEASE_URL, data=json.dumps({'value': json.dumps(claim)}).encode(),
-            headers={'content-type': 'application/json', 'user-agent': LEASE_UA,
-                     'x-join-key': join_key})
-        with urllib.request.urlopen(request, timeout=15) as answer:
-            answer.read(200)
-        say('lease:', LEASE_ID, 'claimed; the re-post renews it every', 120, 'seconds',
-            flush=True)
-    except Exception as exc:
-        say('lease: could not claim (%s) - this card serves anyway' % exc, flush=True)
+    if write_lease():
+        say('lease:', LEASE_ID, 'claimed; renewed every', LEASE_RENEW_S,
+            'seconds for', LEASE_TTL_S, 'seconds at a time', flush=True)
+    threading.Thread(target=keep_lease, name='keep-lease', daemon=True).start()
 
 
 claim_lease()
@@ -784,6 +822,12 @@ def boot_service(mode):
 shim = patch_huggingface_hub()
 say('huggingface_hub shim:', shim or 'not written')
 proc, health, state = boot_service('w')
+if health:
+    # The measured load, for the next boot's TTL: a lease that outlives a real load is the
+    # whole point, and a guess is what lapsed in the middle of one.
+    write_state('gpu:load_seconds', str(int(time.time() - BOOT_STARTED)))
+    say('load took', int(time.time() - BOOT_STARTED), 'seconds; recorded for the next lease',
+        flush=True)
 if not health:
     say('the service did not answer within 3 minutes. End of song.log:')
     show_song_log(2500)

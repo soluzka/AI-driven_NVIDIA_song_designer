@@ -1216,7 +1216,7 @@ if not CODE:
                  if 'song_gpu_offline.py' in f and os.path.basename(r) == 'public'), '')
 os.environ.setdefault('SONG_CODE', CODE)
 os.environ['SONG_JOIN_KEY'] = 'genre_model.py'
-os.environ['SONG_SERVE_MIN'] = ''
+os.environ['SONG_SERVE_MIN'] = '8'
 os.environ.setdefault('SONG_WARM_LIMIT_MIN', '8')
 
 """
@@ -1258,38 +1258,45 @@ the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1031` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1034` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
 
 #### Why a push sits in QUEUED
 
-**The account's batch GPU session limit.** Asking Kaggle directly — `POST
-https://browser.bpiersing.workers.dev/api/gpu/start?force=1` — answers, in the body of
-the refusal:
+**Two batch GPU sessions held forever.** Kaggle allows two batch GPU sessions per
+account, and the forced start says so in the body of its refusal:
 
 ```
 "error": "Kaggle refused the run: Maximum batch GPU session count of 2 reached."
 ```
 
-While two batch GPU sessions are alive, every new version queues no matter what the push
-says, and `kaggle kernels logs` stays empty because a queued version has no session. The
-shape is not the cause: pushes with `machine_shape` removed read back as
-`machine_shape stored: NvidiaTeslaT4` (Kaggle fills it in for a GPU kernel), and one of
-them started while two others queued — the one that started was the one whose
-predecessor session had just ended.
+The cause was in the pushed header: it set `SONG_SERVE_MIN` to empty, and empty means
+serve until stopped — so a started run never ended, never gave its session back, and
+after two of them every later version queued with an empty console (`kaggle kernels logs`
+has nothing for a queued version). The shape was never it: pushes with `machine_shape`
+removed read back as `machine_shape stored: NvidiaTeslaT4`, and one of them started while
+two others queued.
 
-`SONG_SERVE_MIN` (8 minutes in the pushed header) is what makes a boot end on its own,
-so a session frees a slot without anyone stopping it. `delete` does **not** free a
-session: the run keeps its slot until it ends. Check before a push with:
+Fixed in three places, so a run always ends by itself and gives the slot back:
+
+| where | what it does now |
+| --- | --- |
+| `public/song_gpu_offline.py` | unset `SONG_SERVE_MIN` means **8 minutes**, not forever; `0` still means forever |
+| the header in the block above | sets `SONG_SERVE_MIN = '8'` explicitly |
+| `worker.js` | `?serve=N` wins, then `KAGGLE_SERVE_MIN`, then 8 minutes; `?serve=0` asks for serve-until-stopped |
+
+`delete` does not free a session: a run keeps its slot until it ends. To clear one that
+is already stuck, stop it in Kaggle (the notebook's Stop session / Cancel run) or wait
+for its window, then check for a free slot:
 
 ```bash
 curl -s -X POST 'https://browser.bpiersing.workers.dev/api/gpu/start?force=1' | head -c 200
 ```
 
-`started: true` means a slot was free and a run went out; the message above means wait
-for one of the two sessions (or stop it in Kaggle's Sessions panel) and push then.
+`"started":true` means a slot was free and a run went out; the `Maximum batch GPU session
+count of 2 reached` message means two sessions are still held.
 
 #### The deploy commands (and what a kernel push needs)
 

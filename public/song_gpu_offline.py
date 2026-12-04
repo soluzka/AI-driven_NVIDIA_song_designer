@@ -1000,9 +1000,12 @@ stage('serving', '%s behind %s' % (PORT, url))
 # Kaggle uploads a session's Output only when it ends - so a card runs until it is
 # stopped, not until the boot is done. SONG_SERVE_MIN makes a run end by itself: it
 # serves that many minutes, breaks, the session finishes and its boot.log and
-# boot.jsonl upload, which is what `kaggle kernels output` then gets. Unset means
-# serve until stopped.
-serve_minutes = float(os.environ.get('SONG_SERVE_MIN') or 0)
+# boot.jsonl upload, which is what `kaggle kernels output` then gets. Eight minutes
+# when it is not set, because a session that never ends never gives its GPU back -
+# Kaggle allows two batch GPU sessions per account, and two runs serving until stopped
+# block every later version with "Maximum batch GPU session count of 2 reached."
+# SONG_SERVE_MIN=0 asks for serve-until-stopped on purpose.
+serve_minutes = float(os.environ.get('SONG_SERVE_MIN') or 8)
 serve_until = time.time() + serve_minutes * 60 if serve_minutes > 0 else 0
 if serve_until:
     say('serving for %.0f minutes, then this run ends so its Output can be pulled'

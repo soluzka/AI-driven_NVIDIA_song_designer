@@ -819,11 +819,17 @@ async function startGpu(request, env, url) {
   // queues behind the one already waiting. The listed version is what a start means.
   // A press can name the serve window: ?serve=15 makes that run end after fifteen
   // minutes and upload its Output, which a pull then gets. Without one the
-  // deployment's KAGGLE_SERVE_MIN is used, and empty means serve until stopped.
+  // deployment's KAGGLE_SERVE_MIN is used, and the default is 8 minutes: a run that
+  // serves until stopped never gives its GPU session back, and Kaggle allows two
+  // batch GPU sessions per account - two such runs and every later version queues
+  // forever with "Maximum batch GPU session count of 2 reached." ?serve=0 asks for
+  // serve-until-stopped on purpose.
   const wantedServe = String(url.searchParams.get('serve') || '').trim();
-  const serveMinutes = /^\d+(\.\d+)?$/.test(wantedServe) && Number(wantedServe) > 0
-    ? wantedServe
-    : String(env.KAGGLE_SERVE_MIN || '').trim();
+  const serveMinutes = wantedServe === '0'
+    ? ''
+    : (/^\d+(\.\d+)?$/.test(wantedServe) && Number(wantedServe) > 0
+      ? wantedServe
+      : String(env.KAGGLE_SERVE_MIN || '8').trim());
   const listedShape = String(env.KAGGLE_MACHINE_SHAPE || 'NvidiaTeslaT4').trim();
   const listedScript = gpuKernelScript(
     poolJoinKey(env),

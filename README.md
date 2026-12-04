@@ -1240,7 +1240,8 @@ notebook = {
 json.dump(notebook, open('build/fullpush/song-gpu-pool.ipynb', 'w', encoding='utf-8'), indent=1)
 
 meta = json.load(open('build/fullpush/kernel-metadata.json', encoding='utf-8'))
-meta.pop('id_no', None)   # a deleted kernel's number makes push answer 'not found'
+meta.pop('id_no', None)          # a deleted kernel's number makes push answer 'not found'
+meta.pop('machine_shape', None)  # a pinned card waits for that card, and the run sits in QUEUED
 meta['code_file'] = 'song-gpu-pool.ipynb'
 json.dump(meta, open('build/fullpush/kernel-metadata.json', 'w', encoding='utf-8'), indent=2)
 print('cell lines:', len(cell.splitlines()), '| datasets:', meta['dataset_sources'])
@@ -1268,6 +1269,51 @@ kernel. The rebuild prints `cell lines: 1039` — the whole boot in one cell —
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
+
+#### Why a push sits in QUEUED (and the line that fixes it)
+
+`machine_shape` is the field that does it. With `"machine_shape": "NvidiaTeslaT4"` the
+kernel is pinned to the T4 pool alone, and every push came back `QUEUED` and stayed
+there with an empty console — `kaggle kernels logs` has nothing, because a queued
+version has no session. Measured on 2026-12-04: the same cell, the same datasets, the
+only change `machine_shape` removed, and `kernels push` answered
+`Kernel version 1 successfully pushed` with the status already
+`KernelWorkerStatus.RUNNING` — still `RUNNING` 30 seconds later, no wait. Unpinned,
+Kaggle takes whatever card is free; it still lands on a T4 in practice, so nothing about
+the run changes except that it starts.
+
+The rebuild above therefore drops the field every time (`meta.pop('machine_shape', None)`),
+next to the `id_no` pop, so no push needs a hand-edited metadata file. Check it before a
+push with:
+
+```bash
+song_service/.venv/Scripts/python.exe -c "import json;print(json.load(open('build/fullpush/kernel-metadata.json')).get('machine_shape','(absent)'))"
+```
+
+`(absent)` is what a push that starts wants. If someone re-adds a pin, the run goes back
+to waiting — that one line is the whole difference.
+
+#### The deploy commands (and what a kernel push needs)
+
+A kernel push is **not** a deploy: it uploads the notebook to Kaggle and is done. The two
+Workers are deployed separately, and only when their code changed:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File build\wr.ps1 deploy   # the site, worker.js
+npx wrangler deploy --config wrangler.pool.jsonc                          # the pool, pool-worker.js
+```
+
+`build/wr.ps1` is wrangler through the portable Node in `build/wrangler-tool`, and it
+runs the after-deploy checks itself. After a kernel push, the only read that matters is
+the status:
+
+```powershell
+uv tool run --from kaggle --with six kaggle kernels status bob21savage/song-gpu-pool
+```
+
+`QUEUED` after a minute means something re-pinned the card — look at `machine_shape`
+again — and `RUNNING` means the cell is booting, with `kaggle kernels logs` live from
+that moment.
 
 **Limits:** one start per thirty minutes (the `gpu:started_at` timestamp lives in the
 **pool** Worker's KV at `/state/gpu:started_at`, because the site's own KV runs out of

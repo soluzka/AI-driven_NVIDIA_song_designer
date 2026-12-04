@@ -458,6 +458,52 @@ def claim_lease():
 
 claim_lease()
 
+# --- preflight: the two things the run cannot start without -----------------
+# A dataset missing repo/ or the cloudflared binary used to surface only after the
+# 10 GB copy, as "no cloudflared binary next to the repo" or a failed import. Both are
+# known right here, so they are checked and said out loud before anything is copied.
+# The datasets are added to a session while it starts, so the check re-reads the mount
+# for PREFLIGHT_WAIT_S before it gives up rather than failing on a mount mid-add.
+PREFLIGHT_WAIT_S = int(os.environ.get('SONG_PREFLIGHT_WAIT_S') or 120)
+
+
+def preflight(root='/kaggle/input'):
+    deadline = time.time() + PREFLIGHT_WAIT_S
+    while True:
+        repo = mount('repo', root)
+        code_root = os.path.dirname(repo) if repo else ''
+        binary = ''
+        if code_root:
+            loose = os.path.join(code_root, 'cloudflared-linux-amd64')
+            packed = os.path.join(code_root, 'cloudflared.zip')
+            if os.path.isfile(loose):
+                binary = loose
+            elif os.path.isfile(packed):
+                binary = packed
+        if repo and binary:
+            say('preflight repo:', repo, '(%d entries)' % len(os.listdir(repo)))
+            say('preflight cloudflared:', binary,
+                '(%d MB%s)' % (os.path.getsize(binary) // 1048576,
+                                ', a zip the boot unpacks' if binary.endswith('.zip') else ''))
+            return
+        missing = []
+        if not repo:
+            missing.append('repo/')
+        if not binary:
+            missing.append('cloudflared-linux-amd64 or cloudflared.zip')
+        if time.time() >= deadline:
+            held = (sorted(os.listdir(root))[:10] if os.path.isdir(root)
+                    else 'nothing, there is no ' + root)
+            raise SystemExit('preflight: the code dataset is missing %s after %ds; %s holds %s. '
+                             'Nothing was copied and no model was loaded.'
+                             % (', '.join(missing), PREFLIGHT_WAIT_S, root, held))
+        say('preflight: still waiting for %s (%.0fs left)'
+            % (' and '.join(missing), deadline - time.time()))
+        time.sleep(5)
+
+
+preflight()
+
 CODE = os.environ.get('SONG_CODE') or await_mount('repo')
 if not CODE or not os.path.isdir(CODE):
     # The dataset may be mounted as zips instead of directories, which is what the

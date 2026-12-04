@@ -1269,12 +1269,18 @@ the kernel first, so the run starts at version 1.
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 1150` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1196` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.
 
-#### Why a push sits in QUEUED, and the lease that stops it
+##Right after the claim the boot runs a **preflight** on the mounted code dataset: it prints
+`preflight repo: …` and `preflight cloudflared: …` (a loose binary or `cloudflared.zip`)
+and exits within `SONG_PREFLIGHT_WAIT_S` seconds (default 120) if either is missing, so a
+bad dataset fails before the 10 GB copy instead of during the tunnel step. Raise that
+variable if a session takes longer than two minutes to add its datasets.
+
+## Why a push sits in QUEUED, and the lease that stops it
 
 Kaggle allows **two batch GPU sessions** per account, and a press while one card is
 serving would spend the second on a duplicate. So one card holds a lease in the pool

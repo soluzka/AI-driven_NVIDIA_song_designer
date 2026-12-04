@@ -753,6 +753,14 @@ if weights and not os.path.isdir(persisted) and not weights.startswith(WORK):
                            'source': weights, 'files': copies}, handle)
             say('the model is copied:', persisted, '(%d files)' % copies, flush=True)
             stage('copy', 'done: %s (%d files)' % (persisted, copies))
+            # Load from the copy in this session too, not only the next one. The mount is
+            # a FUSE filesystem, and safetensors maps the weights instead of reading them
+            # in one go: 7.9 GB of mapped pages served one fault at a time through FUSE is
+            # what held /health at "warming" for 7 minutes with warm_failed still null
+            # (the T4 log: warming_seconds 417, loaded false, checkpoint the mount). The
+            # copy finished in seconds on the same disk, so the load reads it from there.
+            weights = persisted
+            say('loading from the copy at', persisted, flush=True)
         except (OSError, shutil.Error) as exc:
             say('the copy did not finish:', exc, flush=True)
             stage('copy', 'failed: %s' % exc)

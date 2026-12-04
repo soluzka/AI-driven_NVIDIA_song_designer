@@ -333,6 +333,35 @@ say('PYTHONPATH for the services:', os.environ['PYTHONPATH'])
 # --- the weights ------------------------------------------------------------
 weights_mount = mount('song-gpu-weights') or os.path.join('/kaggle/input', 'song-gpu-weights')
 weights = mount('ACE-Step-v1-3.5B')
+# A mounted dataset is still being filled while the notebook starts: Kaggle adds it
+# to the session, and a press that runs this boot can land before that add has
+# finished. The tree then exists with the model folder still missing, and the
+# SystemExit below ended the session with "no ACE-Step weights" while 10.59 GiB were
+# still arriving - the add is the download, and it is cut off when the boot exits.
+# Waiting for the tree is what that press wanted: this same boot is the one that
+# warms the model and publishes the card, so the session is kept.
+zipped_weights = False
+if os.path.isdir(weights_mount):
+    try:
+        zipped_weights = any(name.lower().endswith('.zip')
+                             for name in os.listdir(weights_mount))
+    except OSError:
+        zipped_weights = False
+if not weights and os.path.isdir(weights_mount) and not zipped_weights:
+    minutes = float(os.environ.get('SONG_WAIT_WEIGHTS_MIN') or 25)
+    deadline = time.time() + minutes * 60
+    while not weights and time.time() < deadline:
+        seen = 0
+        for folder, _dirs, files in os.walk(weights_mount):
+            for filename in files:
+                try:
+                    seen += os.path.getsize(os.path.join(folder, filename))
+                except OSError:
+                    pass
+        say('waiting for the weights to finish arriving: %.1f GB in %s'
+            % (seen / (1024 ** 3), weights_mount), flush=True)
+        time.sleep(20)
+        weights = mount('ACE-Step-v1-3.5B')
 if not weights and os.path.isdir(weights_mount):
     # Zipped weights are extracted here too; only the ACE-Step tree is unpacked,
     # because the lyricist is optional and 7.7 GB already fills the working disk.

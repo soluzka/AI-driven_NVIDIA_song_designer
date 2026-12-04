@@ -1272,8 +1272,10 @@ the start route pushes nothing while it is live.
 - `gpu:lease` in the pool Worker holds `{id, url, expires}`. The boot claims it as soon as
   it has a card and renews it on the 120-second re-post it already sends, so a healthy
   card holds the lease for as long as it serves.
-- The start route reads the lease first: a live one is answered with its URL and nothing
-  is pushed, so no second session is asked for.
+- The start route reads the lease first: a live one is answered and nothing is pushed, so
+  no second session is asked for. Live means not expired, not "has a URL" — a boot claims
+  the lease before it copies the repo and only fills the URL in with its first 120-second
+  re-post, and during that window the answer says a card is booting.
 - A run that starts anyway checks the lease before the 10 GB copy and exits if another
   live id owns the card.
 - A card that stops answering stops renewing; the lease goes stale after 6 minutes and the

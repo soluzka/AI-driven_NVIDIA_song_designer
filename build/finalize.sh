@@ -43,7 +43,9 @@ else:
     print('README already says cell lines:', n)
 PY
 
-git -c safe.directory="$PWD" add README.md public/song_gpu_offline.py
+# The Workers are published by this script too, so their sources are committed here as
+# well: a pool rule once went live on the Worker while its edit stayed uncommitted.
+git -c safe.directory="$PWD" add README.md public/song_gpu_offline.py pool-worker.js worker.js
 if git -c safe.directory="$PWD" diff --cached --quiet; then
   echo "nothing to commit"
 else

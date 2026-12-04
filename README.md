@@ -1198,7 +1198,8 @@ short header above it that finds the code dataset and sets `SONG_CODE`, `SONG_JO
 repo, deletes the kernel and pushes it again:
 
 ```bash
-python - <<'PY'
+PY=song_service/.venv/Scripts/python.exe   # a python with json and the token, not the shell's stub
+"$PY" - <<'PY'
 import glob, json, os
 
 boot = open('public/song_gpu_offline.py', encoding='utf-8').read()
@@ -1245,8 +1246,8 @@ json.dump(meta, open('build/fullpush/kernel-metadata.json', 'w', encoding='utf-8
 print('cell lines:', len(cell.splitlines()), '| datasets:', meta['dataset_sources'])
 PY
 
-export KAGGLE_USERNAME=$(python -c "import json;print(json.load(open('build/kaggle.json'))['username'])")
-export KAGGLE_API_TOKEN=$(python -c "import json;print(json.load(open('build/kaggle.json'))['key'])")
+export KAGGLE_USERNAME=$("$PY" -c "import json;print(json.load(open('build/kaggle.json'))['username'])")
+export KAGGLE_API_TOKEN=$("$PY" -c "import json;print(json.load(open('build/kaggle.json'))['key'])")
 uv tool run --from kaggle --with six kaggle kernels delete -y bob21savage/song-gpu-pool
 uv tool run --from kaggle --with six kaggle kernels push -p build/fullpush
 uv tool run --from kaggle --with six kaggle kernels status bob21savage/song-gpu-pool
@@ -1254,7 +1255,7 @@ uv tool run --from kaggle --with six kaggle kernels status bob21savage/song-gpu-
 
 `build/fullpush/kernel-metadata.json` must **not** carry `id_no`: a deleted kernel's
 number makes `kernels push` answer `The resource was not found` instead of creating the
-kernel. The rebuild prints `cell lines: 978` — the whole boot in one cell — so run it
+kernel. The rebuild prints `cell lines: 1029` — the whole boot in one cell — so run it
 whenever `public/song_gpu_offline.py` changes: this form freezes the boot in the
 notebook, while the code dataset still supplies `ace-step`, the wheels, the weights and
 `cloudflared`.

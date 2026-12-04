@@ -461,9 +461,15 @@ if os.path.isdir(weights_mount):
     except OSError:
         zipped_weights = False
 if not weights and os.path.isdir(weights_mount) and not zipped_weights:
-    minutes = float(os.environ.get('SONG_WAIT_WEIGHTS_MIN') or 25)
-    deadline = time.time() + minutes * 60
-    while not weights and time.time() < deadline:
+    # The add is a 10.59 GiB download and no clock here can predict it, so the wait is
+    # 15-minute windows that renew while the tree is still growing: a boot that ends on
+    # one fixed deadline ends mid-download, and the run that does that leaves "no
+    # ACE-Step weights" behind while the add is still arriving. A whole window with no
+    # new bytes ends the wait instead, so a stalled mount cannot hold the session.
+    window = float(os.environ.get('SONG_WAIT_WEIGHTS_MIN') or 15)
+    last_bytes = -1
+    deadline = time.time() + window * 60
+    while not weights:
         seen = 0
         count = 0
         for folder, _dirs, files in os.walk(weights_mount):
@@ -474,8 +480,18 @@ if not weights and os.path.isdir(weights_mount) and not zipped_weights:
                 except OSError:
                     pass
         say('waiting for the weights to finish arriving: %.1f GB, %d files in %s '
-            '(%.0fs left in this wait)'
-            % (seen / (1024 ** 3), count, weights_mount, deadline - time.time()), flush=True)
+            '(%.0fs left in this %.0f-minute window)'
+            % (seen / (1024 ** 3), count, weights_mount,
+               deadline - time.time(), window), flush=True)
+        if time.time() >= deadline:
+            if seen <= last_bytes:
+                say('nothing new has arrived in a whole window, so this wait ends')
+                break
+            say('still arriving: %.1f GB, %d files - another %.0f minutes'
+                % (seen / (1024 ** 3), count, window), flush=True)
+            stage('weights', 'still arriving: %.1f GB, %d files' % (seen / (1024 ** 3), count))
+            deadline = time.time() + window * 60
+        last_bytes = max(last_bytes, seen)
         time.sleep(20)
         weights = mount('ACE-Step-v1-3.5B')
 if not weights and os.path.isdir(weights_mount):

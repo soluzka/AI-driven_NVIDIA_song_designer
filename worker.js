@@ -824,12 +824,22 @@ async function startGpu(request, env, url) {
   const heldLease = await recall('gpu:lease');
   let lease = null;
   try { lease = JSON.parse(String(heldLease || 'null')); } catch (err) { lease = null; }
-  if (lease && Number(lease.expires) > Date.now() && lease.url) {
-    return json({
-      configured: true, started: false, already: true, url: String(lease.url),
-      note: 'A card is already serving this pool (' + String(lease.url)
-        + '), so nothing was pushed.',
-    });
+  // Live means "not expired", not "has a URL": a boot claims the lease before it copies
+  // the repo, and its address only exists once the tunnel is up and the 120-second
+  // re-post has filled it in. Between those two moments the card is real and loading, so
+  // a press must not push a second run just because the lease has no address yet.
+  if (lease && Number(lease.expires) > Date.now()) {
+    const liveUrl = String(lease.url || '');
+    return json(Object.assign(
+      { configured: true, started: false, already: true },
+      liveUrl ? { url: liveUrl } : {},
+      {
+        note: liveUrl
+          ? 'A card is already serving this pool (' + liveUrl + '), so nothing was pushed.'
+          : 'A card is already booting this pool (lease ' + String(lease.id || 'held')
+            + ', url not up yet), so nothing was pushed.',
+      },
+    ));
   }
 
   // A press can name the serve window: ?serve=15 makes that run end after fifteen

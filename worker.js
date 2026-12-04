@@ -324,7 +324,8 @@ export default {
       return song(request, env, url);
     }
 
-    if (url.pathname === '/api/gpu/start' || url.pathname === '/api/gpu/status') {
+    if (url.pathname === '/api/gpu/start' || url.pathname === '/api/gpu/status'
+        || url.pathname === '/api/gpu/stage') {
       return startGpu(request, env, url);
     }
 
@@ -763,6 +764,32 @@ async function startGpu(request, env, url) {
   if (request.method === 'OPTIONS') return new Response('', { status: 204 });
   if (url.pathname === '/api/gpu/status') {
     try { return json(await state()); } catch (err) { return json({ error: String((err && (err.stack || err.message)) || err).slice(0, 400) }, 500); }
+  }
+  // The boot posts each stage of its launch here, keyed with the pool's join key: Kaggle
+  // writes a session's output only when it ends, and the console is gone the moment the
+  // tab closes, so this is the only copy of the progress while it is happening. The boot
+  // appends the same record to boot.jsonl in its Output, so a pull and a page agree.
+  if (url.pathname === '/api/gpu/stage') {
+    try {
+      if (request.method === 'GET') {
+        const seen = await recall('gpu:stage');
+        let stage = null;
+        try { stage = seen ? JSON.parse(seen) : null; } catch (err) { stage = null; }
+        return json({ stage });
+      }
+      if (request.method !== 'POST') return json({ error: 'POST or GET only' }, 405);
+      if (String(request.headers.get('x-join-key') || '') !== poolJoinKey(env)) {
+        return json({ error: 'wrong join key' }, 403);
+      }
+      const said = (await request.text()).slice(0, 2000);
+      let record = null;
+      try { record = JSON.parse(said); } catch (err) { record = null; }
+      if (!record || !record.stage) return json({ error: 'no stage in the body' }, 400);
+      const stored = await remember('gpu:stage', JSON.stringify(record));
+      return json({ ok: stored, stage: record });
+    } catch (err) {
+      return json({ error: String((err && (err.stack || err.message)) || err).slice(0, 400) }, 500);
+    }
   }
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
 

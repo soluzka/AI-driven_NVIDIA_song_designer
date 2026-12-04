@@ -85,6 +85,45 @@ say('boot: /kaggle/input holds',
     sorted(os.listdir('/kaggle/input')) if os.path.isdir('/kaggle/input') else 'nothing')
 say('boot: the same lines go to', os.path.join(WORK, 'boot.log'))
 
+# Every stage of the boot, twice: one JSON line appended to boot.jsonl in the Output,
+# and one POST to the site so a page can show the stage while the session runs. Kaggle
+# writes a session's output only when it ends - the wrong time to learn that the copy
+# stalled - and the console is gone the moment the tab closes. The file is the record a
+# pull gets afterwards; the POST is the same record while it is happening.
+BOOT_JSONL = os.path.join(WORK, 'boot.jsonl')
+BOOT_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+           '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+
+
+def stage(name, detail=''):
+    """Record one stage of the boot, in the Output and on the site."""
+    line = {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            'stage': name, 'detail': str(detail)}
+    say('stage:', name, detail)
+    try:
+        with open(BOOT_JSONL, 'a', encoding='utf-8') as handle:
+            handle.write(json.dumps(line, ensure_ascii=False) + '\n')
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as exc:
+        say('could not append to', BOOT_JSONL, exc)
+    target = (os.environ.get('SONG_PROGRESS_URL')
+              or 'https://browser.bpiersing.workers.dev/api/gpu/stage').strip()
+    join_key = (os.environ.get('SONG_JOIN_KEY') or '').strip()
+    if not target or not join_key:
+        return
+    try:
+        request = urllib.request.Request(target, data=json.dumps(line).encode(), headers={
+            'content-type': 'application/json', 'user-agent': BOOT_UA,
+            'x-join-key': join_key})
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            answer.read(200)
+    except Exception as exc:
+        say('could not report the stage', name, exc)
+
+
+stage('start', WORK)
+
 
 # The two endpoints that keep a list of cards: the site's own, and the pool Worker it
 # reads. Both are told, because a machine missing from either is a machine the site
@@ -428,13 +467,18 @@ if weights and not os.path.isdir(persisted) and not weights.startswith(WORK):
     room = free_gb(WORK)
     if room >= 10:
         say('copying the model into %s (%.1f GB free)' % (persisted, room))
+        stage('copy', 'started into %s (%.1f GB free)' % (persisted, room))
         try:
             shutil.copytree(weights, persisted)
             say('the model is copied:', persisted, flush=True)
+            stage('copy', 'done: %s' % persisted)
         except (OSError, shutil.Error) as exc:
             say('the copy did not finish:', exc, flush=True)
+            stage('copy', 'failed: %s' % exc)
     else:
         say('not copying the model into %s: %.1f GB free' % (persisted, room))
+        stage('copy', 'skipped: %.1f GB free' % room)
+stage('weights', weights or 'none')
 if not weights and NETWORK:
     # Nothing mounted to read, but this kernel can still fetch: the dataset is the
     # offline path, not the only one. install.py is what a PC runs, so the versions it
@@ -777,6 +821,7 @@ if not url:
         say('  no tunnel.log:', exc)
     raise SystemExit(3)
 say('tunnel:', url)
+stage('tunnel', url)
 
 # --- join the pool ----------------------------------------------------------
 join_key = (os.environ.get('SONG_JOIN_KEY') or '').strip()
@@ -802,6 +847,7 @@ else:
         say('the card never answered through the tunnel, so the pool was not told about it')
 
 say('ready: the service is on', PORT, 'behind', url)
+stage('serving', '%s behind %s' % (PORT, url))
 # The kernel has to stay alive for the tunnel and the service to keep serving.
 while True:
     time.sleep(60)

@@ -8849,9 +8849,13 @@ setTimeout(step,400);
                     if (response.status === 401) {
                         // The gate answered, not the downloader: say which door to open
                         // rather than "nothing answered", which reads as the PC being off.
+                        // Its own code, because this is not the end of the candidates: a
+                        // machine that wants a key says nothing about the next one, and
+                        // calling it API_ERROR stopped the loop on the first refusal.
                         const err = new Error('This device is not authorised for playback and '
                             + 'downloads. Press Pair device, copy the key from the PC, and paste it here.');
-                        err.code = 'API_ERROR';
+                        err.code = 'NOT_PAIRED';
+                        err.origin = origin;
                         throw err;
                     }
                     if (!response.ok || !data.token) {
@@ -8892,6 +8896,15 @@ setTimeout(step,400);
                 })
                 .catch((err) => {
                     if (progEl) progEl.classList.remove('active');
+                    if (err.code === 'NOT_PAIRED') {
+                        // Name the machine that refused: "the PC is off" and "this device
+                        // was never paired" were the same sentence until now.
+                        handleDownloadError({
+                            url: url,
+                            error: err.message + ' (refused by ' + (err.origin || 'a tunnel') + ')'
+                        });
+                        return;
+                    }
                     if (err.code === 'API_ERROR') {
                         // The server answered and said no: show why.
                         handleDownloadError({ url: url, error: err.message });

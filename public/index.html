@@ -1216,6 +1216,8 @@
                     title="The most-watched videos for these words, or the contents of a playlist link">Top 100</button>
             <button class="top-btn" id="savedBtn" onclick="openSavedSongs()"
                     title="Every song rendered in this browser, kept here so it plays with the internet off">Saved</button>
+            <button class="top-btn" id="masterBtn" onclick="openMasterPanel()"
+                    title="Run one of your own recordings through the band's master chain, with no vocals added and the music left as it is">Mastering</button>
             <button class="top-btn" id="syncBtn" onclick="showSync()"
                     title="Your sync code: the same saved search on another device">Sync</button>
             <button class="top-btn sync-chip" id="syncChip" onclick="syncNow()"
@@ -1284,6 +1286,27 @@
                     title="Reuse the clip you just spoke into the voice search">Use voice search clip</button>
         </div>
         <div class="fit-status" id="fitStatus">Say or sing one phrase. The words are not read or searched for; only the sound is reshaped.</div>
+    </div>
+
+    <!-- Mastering: one recording in, the band's master chain on it, nothing else.
+         No vocals are written, nothing is re-played, and the tempo, key and
+         arrangement stay exactly as they arrived. -->
+    <div class="fit-panel" id="masterPanel" hidden>
+        <div class="fit-head">
+            <div class="fit-title">Mastering</div>
+            <button class="fit-close" onclick="closeMasterPanel()">Close</button>
+        </div>
+        <div class="fit-target" id="masterState">Choose a recording. It goes through the
+            band's master chain and nothing else: no vocals are added and the playing is
+            not changed.</div>
+        <div class="fit-row">
+            <label class="fit-act" for="masterFile" style="cursor:pointer">Choose file</label>
+            <input id="masterFile" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aif,.aiff"
+                   style="display:none" onchange="masterPickFile(this)">
+            <button class="fit-act" id="masterRun" onclick="masterRun()" disabled>Master it</button>
+            <button class="fit-act" id="masterSave" onclick="masterSaveWav()" disabled>Save WAV</button>
+        </div>
+        <audio id="masterAudio" controls preload="none" style="width:100%;margin-top:10px" hidden></audio>
     </div>
 
     <!-- Run this AI: the installer and the free card, where a visitor can reach
@@ -3738,6 +3761,124 @@ setTimeout(step,400);
                 curve[i] = Math.sign(x) * shaped;
             }
             return curve;
+        }
+
+        // The band's master chain on its own: the five nodes every bounce goes
+        // through in renderLibrarySong(), with the recording as the only thing
+        // feeding them. Nothing is written or re-played, so a vocal cannot appear
+        // and the music cannot move.
+        const mastering = { file: null, buffer: null, blob: null, url: null };
+
+        function openMasterPanel() {
+            const panel = document.getElementById('masterPanel');
+            if (panel) panel.hidden = false;
+        }
+
+        function closeMasterPanel() {
+            const panel = document.getElementById('masterPanel');
+            if (panel) panel.hidden = true;
+        }
+
+        function masterSay(text) {
+            const line = document.getElementById('masterState');
+            if (line) line.textContent = text;
+        }
+
+        async function masterPickFile(input) {
+            mastering.file = (input.files && input.files[0]) || null;
+            mastering.buffer = null;
+            mastering.blob = null;
+            const runBtn = document.getElementById('masterRun');
+            const saveBtn = document.getElementById('masterSave');
+            if (runBtn) runBtn.disabled = !mastering.file;
+            if (saveBtn) saveBtn.disabled = true;
+            const audio = document.getElementById('masterAudio');
+            if (audio) {
+                audio.hidden = true;
+                audio.removeAttribute('src');
+            }
+            if (!mastering.file) {
+                masterSay('Choose a recording. It goes through the band\'s master chain and nothing else.');
+                return;
+            }
+            masterSay('Reading ' + mastering.file.name + '…');
+            try {
+                const reader = new (window.AudioContext || window.webkitAudioContext)();
+                const buffer = await reader.decodeAudioData(await mastering.file.arrayBuffer());
+                reader.close();
+                mastering.buffer = buffer;
+                masterSay(mastering.file.name + ' — ' + buffer.numberOfChannels +
+                    (buffer.numberOfChannels === 1 ? ' channel, ' : ' channels, ') +
+                    buffer.sampleRate + ' Hz, ' + buffer.duration.toFixed(1) +
+                    ' s. Press Master it.');
+            } catch (err) {
+                masterSay('This browser cannot read that file (' + err.message +
+                    '). A WAV or an MP3 works everywhere.');
+            }
+        }
+
+        async function masterRun() {
+            if (!mastering.buffer) {
+                masterSay('Choose a recording first.');
+                return;
+            }
+            const buffer = mastering.buffer;
+            masterSay('Mastering ' + (mastering.file ? mastering.file.name : 'the recording') + '…');
+            try {
+                // The same channel count, sample rate and length as the file, so
+                // this is a level and tone pass, not a re-render.
+                const offline = new OfflineAudioContext(
+                    buffer.numberOfChannels, Math.max(1, buffer.length), buffer.sampleRate);
+                const source = offline.createBufferSource();
+                source.buffer = buffer;
+                const gain = offline.createGain();
+                gain.gain.value = 0.92;
+                const highpass = offline.createBiquadFilter();
+                highpass.type = 'highpass';
+                highpass.frequency.value = 32;
+                const comp = offline.createDynamicsCompressor();
+                comp.threshold.value = MASTER_THRESHOLD;
+                comp.knee.value = 14;
+                comp.ratio.value = MASTER_RATIO;
+                comp.attack.value = 0.006;
+                comp.release.value = 0.2;
+                const makeup = offline.createGain();
+                makeup.gain.value = MASTER_MAKEUP;
+                const limiter = offline.createWaveShaper();
+                limiter.curve = softClipCurve();
+                limiter.oversample = '2x';
+                source.connect(gain).connect(highpass).connect(comp)
+                    .connect(makeup).connect(limiter).connect(offline.destination);
+                source.start(0);
+                const rendered = await offline.startRendering();
+                if (mastering.url) URL.revokeObjectURL(mastering.url);
+                mastering.blob = encodeWav(rendered);
+                mastering.url = URL.createObjectURL(mastering.blob);
+                const audio = document.getElementById('masterAudio');
+                if (audio) {
+                    audio.src = mastering.url;
+                    audio.hidden = false;
+                }
+                const saveBtn = document.getElementById('masterSave');
+                if (saveBtn) saveBtn.disabled = false;
+                masterSay('Done: the file through the band\'s master chain, ' +
+                    rendered.duration.toFixed(1) + ' s. No vocals were added and nothing ' +
+                    'was re-played. Listen to it beside a band track, then press Save WAV.');
+            } catch (err) {
+                masterSay('The render stopped: ' + err.message);
+            }
+        }
+
+        function masterSaveWav() {
+            if (!mastering.blob || !mastering.url) return;
+            const base = (mastering.file ? mastering.file.name : 'mastered')
+                .replace(/\.[^.]+$/, '') || 'mastered';
+            const link = document.createElement('a');
+            link.href = mastering.url;
+            link.download = base + ' - mastered.wav';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
         }
 
         function encodeWav(buffer) {

@@ -36,7 +36,7 @@ torchvision==0.29.2
 # 4.57.6 is the line ACE-Step's pipeline and the lyric model run on. 5.x refuses
 # huggingface-hub 0.36 and demands >=1.5, which is exactly what the T4 failed on:
 # "huggingface-hub>=1.5.0,<2.0 is required ... but found huggingface-hub==0.36.2".
-transformers==4.57.6
+transformers==5.25.0
 huggingface-hub==0.36.2
 
 # ACE-Step's own declared dependencies, minus torch/torchaudio/torchvision (pinned

@@ -875,6 +875,73 @@ the backing by construction.
 still installed and started but is **no longer the singer**: see
 `voice_service/README.md`. Only **8090** is ever published.
 
+## Mastering
+
+**Mastering** next to Search takes one of your own recordings and runs a
+post-processing pass on it. No vocals are added, nothing is re-played, and the
+tempo, key and arrangement stay as they arrived. The file keeps its own channel
+count, sample rate and length; the result is a 24-bit PCM WAV at that same rate.
+
+The pass is the band's own master chain — the same `MASTER_THRESHOLD` (-30),
+`MASTER_RATIO` (3.2), `MASTER_MAKEUP` (2.2) and `softClipCurve()` that
+`renderLibrarySong()` uses — with three things around it:
+
+1. **Gain staging.** The take is measured (active-frame RMS and peak, silence
+   ignored) and turned to -20 dBFS with at least 2 dB of headroom first. The
+   chain's makeup adds about 7 dB by itself, so a loud mix fed straight in was
+   crushed; a quiet take is now lifted instead, and the input trim is clamped to
+   ±12 dB.
+2. **A small clarity pass.** -1.5 dB at 250 Hz (Q 0.9), +1.8 dB at 3.2 kHz
+   (Q 0.8), +2 dB shelf above 10 kHz, plus the chain's 32 Hz highpass. Kept small
+   so the take still sounds like itself.
+3. **A fixed ceiling.** The limiter is oversampled 4x (2x where a browser lacks
+   4x) and the finished master is scaled to a -1 dBFS peak — a pure gain change,
+   so the shape of the wave is untouched.
+
+### The master has a spectrum check
+
+A clarity pass that stops working, or one that starts re-voicing the take, is hard
+to see by eye. `window.masterSelfTest()` renders a fixed house song (the first
+whole sections, 9.7 s with this seed) through `renderLibrarySong`, puts it through
+`masterProcess()` — the same chain the Master it button runs — and reports each
+band's share of total power before and after, plus peak, loudness and the WAV
+header. The measurement lives in the page, not in the checker, so it cannot drift
+from the chain it checks. `?mastertest=1` runs it, handing the answer to
+`?report=` the same way `?fittest=1` does for the voice fit.
+
+```
+.venv\Scripts\python tools\check_master_spectrum.py
+.venv\Scripts\python tools\check_master_spectrum.py --url "http://127.0.0.1:8000/?mastertest=1"
+.venv\Scripts\python tools\check_master_spectrum.py --dump
+```
+
+It runs the page in headless Edge (or Chrome) and judges the answer. Measured on
+the rendered song (share of total power, dB; 124 BPM mono, source peak -0.5 dBFS,
+-11.5 dB RMS):
+
+| band | source | master | change | bound |
+| --- | --- | --- | --- | --- |
+| sub 0-32 Hz | -33.8 | -37.6 | -3.8 | no rise (+0.5 max) |
+| bass 60-120 Hz | -9.7 | -11.4 | -1.7 | ±2.5 |
+| mud 200-320 Hz | -14.6 | -16.8 | -2.2 | -1.0 max |
+| body 500 Hz-2 kHz | -1.9 | -1.6 | +0.3 | ±2.5 |
+| presence 2.5-5 kHz | -11.0 | -10.1 | +0.9 | +0.5 min |
+| air 10-16 kHz | -31.0 | -29.2 | +1.8 | +1.0 min |
+| top 16-20 kHz | -38.1 | -35.8 | +2.3 | ±4.5 |
+
+The master came out 9.7 s, 44.1 kHz, 1 channel, 24-bit WAV, 1,280,369 bytes
+(44 + length × channels × 3), peak -1.0 dBFS, -11.6 dB RMS, input trimmed -8.5 dB.
+The checker also fails if any band moves more than 6 dB, if the sample rate,
+channel count or length changed, if the WAV is not 24-bit or its size is wrong, or
+if the peak falls outside -1.2..-0.85 dBFS or the loudness outside -20..-6 dB RMS.
+`--dump` prints the raw measurement without judging it; numbers can drift a few
+tenths of a decibel between runs because the render uses noise.
+
+`build/wr.ps1 deploy` runs it after the low-end check (and `--no-check` skips
+both); `MASTER_CHECK_URL` points it at a preview or a broken page. As with the
+low-end check, the deploy has already gone out when the check fails — the exit
+code is the alarm, not a rollback.
+
 ## API
 
 **Socket.IO events** (desktop app): `search_query` → `search_results`,

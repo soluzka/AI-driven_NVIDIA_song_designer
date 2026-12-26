@@ -24,6 +24,17 @@ if ($code -eq 0 -and -not $skipCheck -and $forward.Count -gt 0 -and $forward[0] 
         Write-Host 'The deploy went out, but the low-end check failed: the page that is live can rumble.' -ForegroundColor Red
         exit $LASTEXITCODE
     }
+
+    Write-Host ''
+    Write-Host 'Checking the mastering spectrum on the deployed page...'
+    # MASTER_CHECK_URL points this check at a preview or a deliberately broken page.
+    $masterArgs = @('tools\check_master_spectrum.py')
+    if ($env:MASTER_CHECK_URL) { $masterArgs += @('--url', $env:MASTER_CHECK_URL) }
+    & '.venv\Scripts\python.exe' @masterArgs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host 'The deploy went out, but the master spectrum check failed: the page that is live lost its clear master.' -ForegroundColor Red
+        exit $LASTEXITCODE
+    }
 }
 
 exit $code

@@ -3884,6 +3884,82 @@ setTimeout(step,400);
             return peak * gain;
         }
 
+        // The post-processing pass itself, kept out of the panel so ?mastertest=1
+        // measures exactly the chain the Master it button runs.
+        async function masterProcess(buffer) {
+            // The same channel count, sample rate and length as the file, so
+            // this is a post-processing pass, not a re-render.
+            const offline = new OfflineAudioContext(
+                buffer.numberOfChannels, Math.max(1, buffer.length), buffer.sampleRate);
+
+            // Gain staging first: the band chain's own makeup adds about 7 dB,
+            // and feeding a loud mix straight into it used to crush every peak.
+            // Bring the take to the same starting level instead, with headroom.
+            const measured = masterMeasure(buffer);
+            let trim = 1;
+            if (measured.rms > 0 && measured.peak > 0) {
+                const wanted = Math.pow(10, MASTER_TARGET_RMS / 20) / measured.rms;
+                trim = Math.max(0.25, Math.min(4, Math.min(wanted, MASTER_HEADROOM / measured.peak)));
+            }
+            const trimDb = 20 * Math.log10(trim);
+
+            const source = offline.createBufferSource();
+            source.buffer = buffer;
+            const gain = offline.createGain();
+            gain.gain.value = trim;
+            const highpass = offline.createBiquadFilter();
+            highpass.type = 'highpass';
+            highpass.frequency.value = 32;
+            highpass.Q.value = 0.7;
+
+            // The clarity pass is kept small so the recording still sounds
+            // like itself: clear the low-mid buildup that hides detail, lift
+            // the presence range where words and pick attacks live, and open
+            // the air above 10 kHz.
+            const mud = offline.createBiquadFilter();
+            mud.type = 'peaking';
+            mud.frequency.value = 250;
+            mud.Q.value = 0.9;
+            mud.gain.value = -1.5;
+            const presence = offline.createBiquadFilter();
+            presence.type = 'peaking';
+            presence.frequency.value = 3200;
+            presence.Q.value = 0.8;
+            presence.gain.value = 1.8;
+            const air = offline.createBiquadFilter();
+            air.type = 'highshelf';
+            air.frequency.value = 10000;
+            air.gain.value = 2.0;
+
+            const comp = offline.createDynamicsCompressor();
+            comp.threshold.value = MASTER_THRESHOLD;
+            comp.knee.value = 14;
+            comp.ratio.value = MASTER_RATIO;
+            comp.attack.value = 0.006;
+            comp.release.value = 0.2;
+            const makeup = offline.createGain();
+            makeup.gain.value = MASTER_MAKEUP;
+            const limiter = offline.createWaveShaper();
+            limiter.curve = softClipCurve();
+            // 4x oversampling keeps the limiter's own distortion out of the
+            // audible band, which is what makes the top end stay clean.
+            try {
+                limiter.oversample = '4x';
+            } catch (err) {
+                limiter.oversample = '2x';
+            }
+            source.connect(gain).connect(highpass).connect(mud).connect(presence)
+                .connect(air).connect(comp).connect(makeup).connect(limiter)
+                .connect(offline.destination);
+            source.start(0);
+            const rendered = await offline.startRendering();
+
+            // One fixed output ceiling, so every master comes out at the same
+            // place and never clips.
+            masterSetPeak(rendered, MASTER_TARGET_PEAK);
+            return { rendered, trimDb, input: measured, output: masterMeasure(rendered) };
+        }
+
         async function masterRun() {
             if (!mastering.buffer) {
                 masterSay('Choose a recording first.');
@@ -3892,77 +3968,10 @@ setTimeout(step,400);
             const buffer = mastering.buffer;
             masterSay('Mastering ' + (mastering.file ? mastering.file.name : 'the recording') + '…');
             try {
-                // The same channel count, sample rate and length as the file, so
-                // this is a post-processing pass, not a re-render.
-                const offline = new OfflineAudioContext(
-                    buffer.numberOfChannels, Math.max(1, buffer.length), buffer.sampleRate);
-
-                // Gain staging first: the band chain's own makeup adds about 7 dB,
-                // and feeding a loud mix straight into it used to crush every peak.
-                // Bring the take to the same starting level instead, with headroom.
-                const measured = masterMeasure(buffer);
-                let trim = 1;
-                if (measured.rms > 0 && measured.peak > 0) {
-                    const wanted = Math.pow(10, MASTER_TARGET_RMS / 20) / measured.rms;
-                    trim = Math.max(0.25, Math.min(4, Math.min(wanted, MASTER_HEADROOM / measured.peak)));
-                }
-                const trimDb = 20 * Math.log10(trim);
-
-                const source = offline.createBufferSource();
-                source.buffer = buffer;
-                const gain = offline.createGain();
-                gain.gain.value = trim;
-                const highpass = offline.createBiquadFilter();
-                highpass.type = 'highpass';
-                highpass.frequency.value = 32;
-                highpass.Q.value = 0.7;
-
-                // The clarity pass is kept small so the recording still sounds
-                // like itself: clear the low-mid buildup that hides detail, lift
-                // the presence range where words and pick attacks live, and open
-                // the air above 10 kHz.
-                const mud = offline.createBiquadFilter();
-                mud.type = 'peaking';
-                mud.frequency.value = 250;
-                mud.Q.value = 0.9;
-                mud.gain.value = -1.5;
-                const presence = offline.createBiquadFilter();
-                presence.type = 'peaking';
-                presence.frequency.value = 3200;
-                presence.Q.value = 0.8;
-                presence.gain.value = 1.8;
-                const air = offline.createBiquadFilter();
-                air.type = 'highshelf';
-                air.frequency.value = 10000;
-                air.gain.value = 2.0;
-
-                const comp = offline.createDynamicsCompressor();
-                comp.threshold.value = MASTER_THRESHOLD;
-                comp.knee.value = 14;
-                comp.ratio.value = MASTER_RATIO;
-                comp.attack.value = 0.006;
-                comp.release.value = 0.2;
-                const makeup = offline.createGain();
-                makeup.gain.value = MASTER_MAKEUP;
-                const limiter = offline.createWaveShaper();
-                limiter.curve = softClipCurve();
-                // 4x oversampling keeps the limiter's own distortion out of the
-                // audible band, which is what makes the top end stay clean.
-                try {
-                    limiter.oversample = '4x';
-                } catch (err) {
-                    limiter.oversample = '2x';
-                }
-                source.connect(gain).connect(highpass).connect(mud).connect(presence)
-                    .connect(air).connect(comp).connect(makeup).connect(limiter)
-                    .connect(offline.destination);
-                source.start(0);
-                const rendered = await offline.startRendering();
-
-                // One fixed output ceiling, so every master comes out at the same
-                // place and never clips.
-                masterSetPeak(rendered, MASTER_TARGET_PEAK);
-                const out = masterMeasure(rendered);
+                const result = await masterProcess(buffer);
+                const rendered = result.rendered;
+                const out = result.output;
+                const trimDb = result.trimDb;
 
                 if (mastering.url) URL.revokeObjectURL(mastering.url);
                 mastering.blob = encodeWav24(rendered);
@@ -4073,6 +4082,94 @@ setTimeout(step,400);
             }
             return new Blob([view], { type: 'audio/wav' });
         }
+
+        // The spectrum self test. It renders one fixed band song through the real
+        // renderLibrarySong, puts that song through the real masterProcess, and
+        // reports each band's share of power before and after plus the peak, the
+        // loudness and the WAV header. tools/check_master_spectrum.py reads it; a
+        // change that stops the clarity pass working, squashes the body or clips
+        // the output fails the check instead of being noticed by ear later.
+        const MASTER_TEST_BANDS = [
+            ['sub 0-32 Hz', 0, 32],
+            ['bass 60-120 Hz', 60, 120],
+            ['mud 200-320 Hz', 200, 320],
+            ['body 500-2000 Hz', 500, 2000],
+            ['presence 2500-5000 Hz', 2500, 5000],
+            ['air 10-16 kHz', 10000, 16000],
+            ['top 16-20 kHz', 16000, 20000]
+        ];
+
+        function masterSpectrum(buffer) {
+            const N = 16384, RATE = buffer.sampleRate;
+            const channels = buffer.numberOfChannels, length = buffer.length;
+            const mono = new Float32Array(length);
+            for (let c = 0; c < channels; c++) {
+                const data = buffer.getChannelData(c);
+                for (let i = 0; i < length; i++) mono[i] += data[i] / channels;
+            }
+            // Up to 24 evenly spaced windows across the whole song: one window
+            // catches whatever was loud at that instant, the average does not.
+            const windows = Math.max(1, Math.min(24, Math.floor(length / N)));
+            const power = new Float64Array(N / 2);
+            const re = new Float32Array(N), im = new Float32Array(N);
+            for (let w = 0; w < windows; w++) {
+                const start = windows === 1 ? 0
+                    : Math.floor((length - N) * w / (windows - 1));
+                for (let i = 0; i < N; i++) {
+                    re[i] = mono[start + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+                    im[i] = 0;
+                }
+                fitFft(re, im, false);
+                for (let k = 0; k < N / 2; k++) power[k] += re[k] * re[k] + im[k] * im[k];
+            }
+            let total = 0;
+            for (let k = 0; k < N / 2; k++) total += power[k];
+            total = total || 1e-12;
+            return MASTER_TEST_BANDS.map(([, lo, hi]) => {
+                const a = Math.max(1, Math.round(lo * N / RATE));
+                const b = Math.max(a + 1, Math.min(N / 2, Math.round(hi * N / RATE)));
+                let sum = 0;
+                for (let k = a; k < b; k++) sum += power[k];
+                return +(10 * Math.log10(sum / total)).toFixed(1);
+            });
+        }
+
+        window.masterSelfTest = async function masterSelfTest() {
+            // One fixed summary and seed: every run renders the same song, so a
+            // changed number means a changed chain, not a different song.
+            const summary = { total: 1, genres: [{ name: 'house', count: 1 }], words: [] };
+            // 20 s, not the full three minutes: the check stays quick while it
+            // still renders a real song through the real pipeline.
+            const song = await renderLibrarySong(summary, 11, 20);
+            const before = song.buffer;
+            const inBands = masterSpectrum(before);
+            const result = await masterProcess(before);
+            const after = result.rendered;
+            const outBands = masterSpectrum(after);
+            const blob = encodeWav24(after);
+            const head = new DataView(await blob.slice(0, 44).arrayBuffer());
+            const measured = masterMeasure(before);
+            return {
+                source: {
+                    seconds: +before.duration.toFixed(1), rate: before.sampleRate,
+                    channels: before.numberOfChannels, bpm: song.bpm,
+                    peakDb: +(20 * Math.log10(measured.peak)).toFixed(1),
+                    rmsDb: +measured.rmsDb.toFixed(1)
+                },
+                output: {
+                    seconds: +after.duration.toFixed(1), rate: after.sampleRate,
+                    channels: after.numberOfChannels, bits: head.getUint16(34, true),
+                    bytes: blob.size, expectedBytes: 44 + after.length * after.numberOfChannels * 3,
+                    peakDb: +(20 * Math.log10(result.output.peak)).toFixed(1),
+                    rmsDb: +result.output.rmsDb.toFixed(1), trimDb: +result.trimDb.toFixed(1)
+                },
+                bands: MASTER_TEST_BANDS.map(band => band[0]),
+                rows: MASTER_TEST_BANDS.map((band, i) => ({
+                    band: band[0], before: inBands[i], after: outBands[i],
+                    delta: +(outBands[i] - inBands[i]).toFixed(1)
+                }))
+            };
+        };
 
         function voiceLead(ctx, dest, time, freq, dur) {
             const osc = ctx.createOscillator();
@@ -4282,21 +4379,35 @@ setTimeout(step,400);
         let MASTER_RATIO = 3.2;
         let MASTER_MAKEUP = 2.2;
 
-        async function renderLibrarySong(summary, seed) {
+        async function renderLibrarySong(summary, seed, limitSeconds) {
             const sampleRate = 44100;
             const bpm = libraryTempo(summary, seed);
             const barSeconds = (60 / bpm) * 4;
-            const sections = librarySections(summary, seed);
+            let sections = librarySections(summary, seed);
             // Three groove variants, so the same words do not always sit on the
             // same pattern.
             const variant = seed % 3;
             let totalBars = sections.reduce((sum, section) => sum + section.bars, 0);
-            // The browser fallback is the song you hear when the model is not
-            // running, so it answers to the same length: grow the form until it
-            // reaches three minutes instead of stopping whenever the random bars
-            // happened to end. Grown a bar at a time, in turn, skipping the
-            // half-length sections, where an extra bar would be heard as a stumble.
-            if (totalBars * barSeconds < SONG_SECONDS) {
+            // A caller that asks for limitSeconds (the ?mastertest=1 spectrum
+            // check) gets whole sections only, up to that short length: the same
+            // renderer, the same instruments, a fraction of the wait.
+            if (limitSeconds) {
+                const short = [];
+                let bars = 0;
+                for (const section of sections) {
+                    if (bars && (bars + section.bars) * barSeconds > limitSeconds) break;
+                    short.push(section);
+                    bars += section.bars;
+                    if (bars * barSeconds >= limitSeconds) break;
+                }
+                sections = short;
+                totalBars = bars;
+            } else if (totalBars * barSeconds < SONG_SECONDS) {
+                // The browser fallback is the song you hear when the model is not
+                // running, so it answers to the same length: grow the form until it
+                // reaches three minutes instead of stopping whenever the random bars
+                // happened to end. Grown a bar at a time, in turn, skipping the
+                // half-length sections, where an extra bar would be heard as a stumble.
                 const wanted = Math.ceil(SONG_SECONDS / barSeconds);
                 let guard = 0;
                 while (totalBars < wanted && guard++ < 400) {
@@ -10880,6 +10991,29 @@ setTimeout(step,400);
                 send(text);
             }).catch(err => {
                 send('FITTEST-ERROR ' + (err && err.message ? err.message : err));
+            });
+        }
+
+        // Opened as ?mastertest=1 the page runs the spectrum test and hands the
+        // answer to the checker (?report=), the title and a <pre>, the same way
+        // ?fittest=1 does for the fit. It sits after every constant the test
+        // reads (SONG_SECONDS, MASTER_TEST_BANDS) so none is still uninitialized.
+        if (/[?&]mastertest=1/.test(location.search)) {
+            const params = new URLSearchParams(location.search);
+            const report = /^https?:\/\//.test(params.get('report') || '') ? params.get('report') : '';
+            const send = text => {
+                document.title = text;
+                if (report) location.replace(report + '?result=' + encodeURIComponent(text));
+            };
+            window.masterSelfTest().then(result => {
+                const text = 'MASTERTEST ' + JSON.stringify(result);
+                const pre = document.createElement('pre');
+                pre.id = 'mastertest';
+                pre.textContent = text;
+                document.body.appendChild(pre);
+                send(text);
+            }).catch(err => {
+                send('MASTERTEST-ERROR ' + (err && err.message ? err.message : err));
             });
         }
 

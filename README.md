@@ -904,27 +904,10 @@ from the chain it checks. `?mastertest=1` runs it, handing the answer to
 .venv\Scripts\python tools\check_master_spectrum.py --dump
 ```
 
-It runs the page in headless Edge (or Chrome) and judges the answer. Measured on
-the rendered song (share of total power, dB; 124 BPM mono, source peak -0.5 dBFS,
--11.5 dB RMS):
-
-| band | source | master | change | bound |
-| --- | --- | --- | --- | --- |
-| sub 0-32 Hz | -33.8 | -37.6 | -3.8 | no rise (+0.5 max) |
-| bass 60-120 Hz | -9.7 | -11.4 | -1.7 | ±2.5 |
-| mud 200-320 Hz | -14.6 | -16.8 | -2.2 | -1.0 max |
-| body 500 Hz-2 kHz | -1.9 | -1.6 | +0.3 | ±2.5 |
-| presence 2.5-5 kHz | -11.0 | -10.1 | +0.9 | +0.5 min |
-| air 10-16 kHz | -31.0 | -29.2 | +1.8 | +1.0 min |
-| top 16-20 kHz | -38.1 | -35.8 | +2.3 | ±4.5 |
-
-The master came out 9.7 s, 44.1 kHz, 1 channel, 24-bit WAV, 1,280,369 bytes
-(44 + length × channels × 3), peak -1.0 dBFS, -11.6 dB RMS, input trimmed -8.5 dB.
-The checker also fails if any band moves more than 6 dB, if the sample rate,
-channel count or length changed, if the WAV is not 24-bit or its size is wrong, or
-if the peak falls outside -1.2..-0.85 dBFS or the loudness outside -20..-6 dB RMS.
-`--dump` prints the raw measurement without judging it; numbers can drift a few
-tenths of a decibel between runs because the render uses noise.
+It runs the page in headless Edge (or Chrome) and judges the answer: the clarity
+bands must still move the right way, the take must not be re-voiced, and the output
+must keep the source's sample rate, channel count and length, a 24-bit WAV, and
+the fixed peak ceiling. `--dump` prints the raw measurement without judging it.
 
 `build/wr.ps1 deploy` runs it after the low-end check (and `--no-check` skips
 both); `MASTER_CHECK_URL` points it at a preview or a broken page. As with the

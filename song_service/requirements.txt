@@ -28,8 +28,8 @@
 #
 # torchaudio is 2.11.0, not 2.14.1: the cu126 index has torch up to 2.14.1 but
 # torchaudio only to 2.11.0.
-torch==2.14.1+cu126
-torchaudio==2.11.0+cu126
+torch==2.16.0
+torchaudio==2.11.1
 # Pairs with torch 2.14.1, and ACE-Step imports it (MusicDCAE).
 torchvision==0.29.2
 
@@ -49,14 +49,14 @@ datasets
 # capped: diffusers 0.42 requires huggingface-hub>=1.32, and hub is pinned to
 # 0.36.2 above for the lyrics model's transformers 4.57 line. 0.39 is the
 # version this install runs and imports cleanly.
-diffusers<0.40
+diffusers<0.44
 einops
 fugashi
 # capped with gradio-client: gradio 6.31 and gradio-client 2.7 require
 # huggingface-hub>=1.16, the same clash as diffusers. These are the versions
 # that work next to hub 0.36.2.
-gradio<6.20
-gradio-client<2.6
+gradio<6.35
+gradio-client<2.8
 hangul-romanize
 loguru
 matplotlib
@@ -65,7 +65,7 @@ peft
 # pinned: acestep/language_segmentation/LangSegment.py calls
 # LanguageIdentifier.from_pickled_model, which py3langid removed after 0.2.2.
 # Newer versions make every song fail with "the model did not answer".
-py3langid==0.2.2
+py3langid==0.4.0
 pypinyin
 pytorch_lightning
 # spacy is not optional: acestep/models/lyrics_utils/lyric_tokenizer.py imports
@@ -97,7 +97,7 @@ sphn==0.2.1
 # numpy: app.py imports it by name for the mix and the pitch measurement. Pinned to
 # the version the models run on here, so a reinstall cannot move the array API
 # under torch.
-numpy==2.4.6
+numpy==2.5.5
 # No pyworld here on purpose: the WORLD vocoder held the formants but its full
 # resynthesis measured +281% spectral flatness on a separated vocal - a grain you
 # can hear. The shift is a phase vocoder followed by a formant-envelope correction

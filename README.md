@@ -732,17 +732,6 @@ when another card is opened.
    pre-drive one leaves −17.9 dB at +5 and −19.0 dB at +7 against −25.3 and −27.4
    with it.
 
-   Band by band on the reference (share of total power / flatness, dB):
-
-   | band | dry | fit +0.5 | fit +5 | fit −5 |
-   | --- | --- | --- | --- | --- |
-   | under 60 Hz | −36.8 | −38.3 | −34.7 | −36.2 |
-   | 60-120 Hz | −23.4 | −20.6 | −22.7 | −11.9 |
-   | 500 Hz-2 kHz | −1.2 / −7.9 | −2.2 / −7.2 | −2.7 / −7.0 | −4.7 / −6.1 |
-   | 2-5 kHz | −16.2 / −2.9 | −17.0 / −2.3 | −14.4 / −5.2 | −13.7 / −1.9 |
-   | 5-10 kHz | −21.3 / −4.0 | −19.5 / −3.6 | −22.4 / −2.4 | −19.1 / −4.8 |
-   | 10-20 kHz | −36.9 / −21.2 | −36.3 / −29.3 | −35.0 / −25.4 | −49.0 / −19.1 |
-
    The low end needed its own work. A vocoder builds energy where the phrase has
    none — the lowest bins drift against each other and beat, heard as rumble.
    Three changes: bins below 45 Hz are zeroed before summing, the two highpasses in
